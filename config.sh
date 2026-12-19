@@ -22,3 +22,4 @@ seed=${WORLD_SEED:-19840614}
 [[ $seed =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo 'Invalid WORLD_SEED' >&2; exit 1; }
 save=
 loot_save=
+watching=0

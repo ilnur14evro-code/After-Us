@@ -97,7 +97,7 @@ compose() {
     if ((width<32 || height<8)); then
         line "Zoom out: need 32x$((8+info))"
     else
-        printf -v s '%s 0.3.0 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
+        printf -v s '%s 0.3.1 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
         [[ $mode == map ]] && s="MAP $cx,$cy SEED $seed  @ YOU"
         ((save_error)) && s="DOOR SAVE FAILED"
         line "$s"
@@ -112,7 +112,14 @@ compose() {
             line "us IN $input_us LOG $logic_us RAY $ray_us"
             line "BUF $buffer_us OUT $output_us ALL $frame_us"
         fi
-        if [[ $mode == bag ]]; then
+        if ((watching)); then
+            if ((pending)) || [[ ! $signature ]]; then brain_observe; fi
+            state=AI
+            ((paused)) && state=PAUSE
+            printf -v s '%s #%d %s %s speed:%d' "$state" "$steps" "${last_key^^}" "$feedback" "$((speed+1))"
+            printf -v 'next[0]' '%-*.*s' "$width" "$width" "$s"
+            line "P:pause N:step +/-:speed 0:exit  ASH 0.3.1"
+        elif [[ $mode == bag ]]; then
             line "I:close  0:exit"
         elif [[ $notice ]]; then
             line "$notice"

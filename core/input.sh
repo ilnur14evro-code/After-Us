@@ -36,7 +36,7 @@ action() {
         p) ((paused=1-paused)); return ;;
         h) ((debug=1-debug)); resize=1; return ;;
     esac
-    ((paused)) && return
+    ((paused && !watching)) && return
     if [[ $key == i || $key == 1 ]]; then
         if [[ $mode == bag ]]; then mode=view; else mode=bag; fi
         return 0

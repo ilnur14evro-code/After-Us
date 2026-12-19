@@ -145,3 +145,42 @@ px=$((96*1024)); stream
 px=15872; stream
 if find_item; then fail respawn; fi
 echo 'PASS: occlusion, pickup range, prompt, weight, inventory, no respawn'
+
+# Agent observes only rendered rows; the HUD and color do not affect its inputs.
+watching=1
+RANDOM=42
+brain_init
+px=15872 py=26112 angle=0
+street
+cols=48 rows=22 NO_COLOR=
+layout
+draw >/dev/null
+first=$signature
+((${#first}==4*width)) || fail sgr_filter
+NO_COLOR=1
+draw >/dev/null
+next[0]='unrelated HUD text'
+observe_scene
+[[ $signature == "$first" ]] || fail observation
+watch_input p
+watch_input tick
+watch_input w
+((steps==0 && paused)) || fail observer_pause
+initial="${output[*]}"
+watch_input n
+draw >/dev/null
+((steps==1 && updates==1 && paused)) || fail single_step
+[[ $initial != "${output[*]}" ]] || fail learning
+watch_input +
+draw >/dev/null
+((speed==3 && updates==1)) || fail speed
+watch_input p
+for ((i=0;i<8;i++)); do
+    watch_input tick
+    draw >/dev/null
+    [[ $last_key == [wasdqef] ]] || fail controls
+done
+((updates==9 && steps==9)) || fail online_learning
+watch_input 0
+((running==0)) || fail observer_exit
+echo 'PASS: screen inputs, pause, step, speed, neural weight updates, observer exit'
