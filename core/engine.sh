@@ -42,10 +42,14 @@ play() {
     shopt -s checkwinsize
     trap 'resize=2' WINCH
     tty_state=
-    trap 'restore_screen; if ((watching)); then brain_save; fi' EXIT
+    trap 'restore_screen; if ((watching)); then pool_stop; brain_save; fi' EXIT
     # Guard against echo between Bash reads when stty is available.
     if command -v stty >/dev/null && tty_state=$(stty -g); then stty -echo || tty_state=; fi
     trap 'exit 130' INT TERM HUP
+    if ((watching)); then
+        trap '' PIPE
+        pool_start
+    fi
     printf '\033[?1049h\033[?25l\033[?1006h\033[?1000h'
     while ((running)); do
         if ((resize)); then
@@ -116,6 +120,20 @@ brain_choose() {
         ((inputs[i]=(3*pixels[i]+trace[i])/4,trace[i]=(trace[i]+pixels[i])/2))
     done
     inputs[24]=32
+    brain_forward
+    for ((a=0;a<7;a++)); do
+        ((score=values[a]+RANDOM%7))
+        if ((score>best)); then best=$score choice=$a; fi
+    done
+    if ((RANDOM%100<explore_pct)); then choice=$((RANDOM%7)); fi
+    last_key=${controls[choice]}
+    prior=$signature
+    pending=1
+    ((++steps))
+}
+
+brain_forward() {
+    local h i a z
     for ((h=0;h<8;h++)); do
         z=0
         for ((i=0;i<25;i++)); do
@@ -129,15 +147,8 @@ brain_choose() {
         for ((h=0;h<9;h++)); do
             ((z+=hidden[h]*output[a*9+h]))
         done
-        ((values[a]=z/32,score=values[a]+RANDOM%7))
-        if ((score>best)); then best=$score choice=$a; fi
+        ((values[a]=z/32))
     done
-    # Keep exploring even after a long run.
-    if ((RANDOM%5==0)); then choice=$((RANDOM%7)); fi
-    last_key=${controls[choice]}
-    prior=$signature
-    pending=1
-    ((++steps))
 }
 
 # One-step prediction error for the chosen action. Backpropagate with
@@ -151,7 +162,15 @@ brain_learn() {
     else
         reward=24 feedback=NEW
     fi
-    ((err=reward-values[choice]))
+    result_reward=$reward
+    train_action "$reward" 1
+    pending=0
+    ((++updates,++learned))
+}
+
+train_action() {
+    local h i j k w delta err
+    ((err=($1-values[choice])/$2))
     for ((h=0;h<9;h++)); do
         ((j=choice*9+h,w=output[j]))
         if ((h<8 && hidden[h]>0 && hidden[h]<32)); then
@@ -162,8 +181,6 @@ brain_learn() {
         fi
         ((w+=err*hidden[h]/256,output[j]=w< -64?-64:w>64?64:w))
     done
-    pending=0
-    ((++updates,++learned))
 }
 
 seen_before() {
@@ -192,6 +209,7 @@ watch_input() {
         *) return ;;
     esac
     ((width>=32 && height>=8 && !resize)) || return
+    if (( !paused && helper_count )); then pool_tick; fi
     brain_choose
     action "$last_key"
 }
@@ -240,4 +258,97 @@ brain_read_slot() {
 brain_load() {
     brain_read_slot 0 || :
     brain_read_slot 1 || :
+}
+
+# One long-lived Bash coprocess per helper. Only the observer reads the
+# keyboard, owns the checkpoint, or draws to the terminal. One credit buys
+# one step; a slow helper cannot build up a queue of unprocessed frames.
+helper_loop() {
+    trap - EXIT INT TERM HUP WINCH PIPE
+    local index=$1 token
+    brain_file= save= loot_save= helper_count=0
+    history=() trace=() signature= learned=0 steps=0 updates=0 pending=0
+    cols=32 rows=18 debug=0 NO_COLOR=1 mode=view paused=0
+    ((seed=(seed+104729*index)%1000000000,angle=(index*11)%36,
+      explore_pct=index*20-5))
+    street
+    layout
+    draw >/dev/null
+    while IFS= read -r token; do
+        [[ $token == step ]] || break
+        brain_choose
+        action "$last_key"
+        draw >/dev/null
+        printf '%d %d %s\n' "$choice" "$result_reward" "${inputs[*]}" || break
+    done
+}
+
+pool_start() {
+    local i
+    helper_pid=() helper_in=() helper_out=() busy=() received=()
+    shared_steps=0
+    for ((i=1;i<=helper_count;i++)); do
+        # Bash warns for concurrent named coprocs. Keep separate handles.
+        case $i in
+            1) coproc ASH1 { helper_loop 1; } ;;
+            2) coproc ASH2 { helper_loop 2; } ;;
+            3) coproc ASH3 { helper_loop 3; } ;;
+        esac 2>/dev/null
+        helper_pid[i]=$!
+        local -n pair="ASH$i"
+        helper_out[i]=${pair[0]}
+        helper_in[i]=${pair[1]}
+    done
+}
+
+# Replay a peer's state/action/reward through our own current network.
+# A smaller update keeps the live agent's own experience influential.
+learn_sample() {
+    local choice=$1 reward=$2
+    shift 2
+    local -a inputs=("$@") hidden=() values=()
+    ((${#inputs[@]}==25)) || return 1
+    brain_forward
+    train_action "$reward" 2
+    ((++shared_steps))
+}
+
+pool_tick() {
+    local i fd
+    local -a sample
+    for i in "${!helper_pid[@]}"; do
+        fd=${helper_out[i]}
+        if ((busy[i])); then
+            if ! read -r -t 0 -u "$fd" 2>/dev/null; then
+                kill -0 "${helper_pid[i]}" 2>/dev/null || pool_close "$i"
+                continue
+            fi
+            if ! read -r -u "$fd" -t 0.1 -a sample 2>/dev/null; then
+                pool_close "$i"
+                continue
+            fi
+            learn_sample "${sample[@]}" && ((++received[i]))
+        fi
+        if printf 'step\n' 2>/dev/null >&"${helper_in[i]}"; then
+            busy[i]=1
+        else
+            pool_close "$i"
+        fi
+    done
+}
+
+pool_close() {
+    local i=$1 fd
+    fd=${helper_in[i]}
+    if [[ $fd ]]; then
+        printf "stop\n" 2>/dev/null >&"$fd" || :
+        exec {fd}>&-
+    fi
+    wait "${helper_pid[i]}" 2>/dev/null || :
+    unset 'helper_pid[i]' 'helper_in[i]' 'helper_out[i]' 'busy[i]'
+}
+
+pool_stop() {
+    local i
+    for i in "${!helper_pid[@]}"; do pool_close "$i"; done
 }

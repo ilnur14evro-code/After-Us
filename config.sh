@@ -36,3 +36,7 @@ set_fov() {
 }
 set_fov "$fov" || exit 1
 brain_file=
+
+explore_pct=20
+helper_count=0
+shared_steps=0

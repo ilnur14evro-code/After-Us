@@ -253,3 +253,35 @@ if [[ $1 && -d $1 && ! -e $1/brain.0 && ! -e $1/brain.1 && ! -e $1/items ]]; the
     ((bag_count==1 && grams==550)) || fail pickup_reload
     echo 'PASS: neural checkpoints, fallback, old inventory, ground persistence'
 fi
+
+# Use real Bash pipes with external utilities disabled. Each worker may
+# contribute at most one experience per credit, regardless of CPU speed.
+brain_file= save= loot_save=
+watching=1 paused=0 running=1 dirty=1
+helper_count=3
+brain_init
+pool_start
+trap pool_stop EXIT
+pids=("${helper_pid[@]}")
+((${#pids[@]}==3)) || fail helper_count
+base_seed=$seed base_x=$px base_y=$py
+pool_tick
+for i in 1 2 3; do
+    read -t 5 -u "${helper_out[i]}" -ra sample || fail worker_timeout
+    ((${#sample[@]}==27)) || fail sample_length
+    before="${output[*]}"
+    learn_sample "${sample[@]}" || fail replay
+    [[ ${output[*]} != "$before" ]] || fail replay_weights
+    busy[i]=0
+done
+((shared_steps==3 && learned==0 && seed==base_seed && px==base_x && py==base_y)) || fail worker_isolation
+pool_tick
+watch_input p
+watch_input tick
+((shared_steps==3 && paused)) || fail worker_pause
+pool_stop
+trap - EXIT
+for pid in "${pids[@]}"; do
+    if kill -0 "$pid" 2>/dev/null; then fail helper_exit; fi
+done
+echo 'PASS: three helpers, replay updates, isolated worlds, pause, clean exit'

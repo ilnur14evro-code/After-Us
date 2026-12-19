@@ -107,7 +107,7 @@ compose() {
     if ((width<32 || height<8)); then
         line "Zoom out: need 32x$((8+info))"
     else
-        printf -v s '%s 0.4.0 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
+        printf -v s '%s 0.4.1 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
         [[ $mode == map ]] && s="MAP $cx,$cy SEED $seed  @ YOU"
         ((save_error)) && s="DOOR SAVE FAILED"
         line "$s"
@@ -128,7 +128,7 @@ compose() {
             ((paused)) && state=PAUSE
             printf -v s '%s #%d %s %s speed:%d' "$state" "$learned" "${last_key^^}" "$feedback" "$((speed+1))"
             printf -v 'next[0]' '%-*.*s' "$width" "$width" "$s"
-            if ((memory_error)); then line "MEMORY SAVE FAILED"; else line "P:pause N:step +/-:speed 0:exit  ASH 0.4.0"; fi
+            if ((memory_error)); then line "MEMORY SAVE FAILED"; else line "BG:${#helper_pid[@]} XP:$shared_steps  P:pause 0:exit N:step +/-:speed"; fi
         elif [[ $mode == bag ]]; then
             line "${notice:-Arrows:select R:turn E:belt X:drop I:close}"
         elif [[ $notice ]]; then
