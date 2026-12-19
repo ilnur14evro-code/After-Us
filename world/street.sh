@@ -4,10 +4,16 @@ building() {
     for ((x=l;x<=r;x++)); do
         tile[t*32+x]=$mat
         tile[b*32+x]=$mat
+        if (((x-l)%3==2 && x<r)); then
+            panes[t*32+x]=1 panes[b*32+x]=1
+        fi
     done
     for ((y=t;y<=b;y++)); do
         tile[y*32+l]=$mat
         tile[y*32+r]=$mat
+        if (((y-t)%3==2 && y<b && y!=(t+b)/2)); then
+            panes[y*32+l]=2 panes[y*32+r]=2
+        fi
     done
     tile[((t+b)/2)*32+door]=D
     # Two rooms off a central corridor
@@ -25,7 +31,7 @@ roll() {
 
 generate() {
     local gx=$1 gy=$2 slot=$3 i k ox oy quadrant l r t b door mat state value
-    local -a tile=() materials=(B C M)
+    local -a tile=() panes=() materials=(B C M)
     ((state=(seed ^ gx*73856093 ^ gy*19349663)&4294967295))
     if ((gx==0 && gy==0 && seed==19840614)); then
         building 2 3 12 13 C 12
@@ -49,7 +55,7 @@ generate() {
         done
     fi
     # Each slot owns a disjoint 32x32 patch in a 96x96 ring.
-    for i in ${occupied[slot]}; do unset 'cells[i]'; done
+    for i in ${occupied[slot]}; do unset 'cells[i]' 'windows[i]'; done
     occupied[slot]=''
     ((ox=slot%3*32,oy=slot/3*32))
     for i in "${!tile[@]}"; do
@@ -57,6 +63,7 @@ generate() {
         mat=${tile[i]}
         if [[ $mat == D && ${changes[$gx,$gy,$i]} == o ]]; then mat=o; fi
         cells[k]=$mat
+        windows[k]=${panes[i]:-0}
         occupied[slot]+="$k "
     done
     loaded[slot]=$gx,$gy
@@ -76,7 +83,7 @@ stream() {
 declare -A changes
 street() {
     local id state
-    cells=() loaded=() occupied=() changes=()
+    cells=() windows=() loaded=() occupied=() changes=()
     if [[ -f $save ]]; then
         while read -r id state; do
             [[ $id =~ ^-?[0-9]+,-?[0-9]+,[0-9]+$ && $state =~ ^[Do]$ ]] && changes[$id]=$state

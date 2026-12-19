@@ -4,7 +4,7 @@ layout() {
     resize=0
     wipe=$'\e[2J'
     previous=()
-    floor_cache=()
+
     printf -v blank '%*s' "$width" ""
 }
 
@@ -15,39 +15,52 @@ line() {
 }
 
 scene() {
-    local y c row ch tone last band
+    local y c row ch tone last band dist fx fy stepx stepy gx gy mark sky offset
+    local clouds='     ..---.....         .   ...--.            ..    ...          '
+    local asphalt=' .  . . ,  .   .'
     for ((y=0;y<height;y++)); do
-        # Skip empty sky and reuse unobstructed ground rows.
-        if ((y<skyline && y<horizon && y!=height/2)); then
-            next+=("$blank"$'\e[0m')
-            continue
-        fi
-        local cacheable=$((y>baseline && y>horizon && y!=height/2))
-        if ((cacheable)) && [[ ${floor_cache[y+height*pitch+4*height]} ]]; then
-            next+=("${floor_cache[y+height*pitch+4*height]}")
-            continue
+        if ((y<horizon)); then
+            sky=$blank
+            if ((y==horizon-8 || y==horizon-9 || y==horizon-5)); then
+                ((offset=(angle*9+y*17)%64))
+                sky=$clouds$clouds$clouds
+                sky=${sky:offset:width}
+            fi
+            if ((y<skyline && y!=height/2)); then
+                [[ $NO_COLOR ]] || sky=$'\e[90m'$sky
+                next+=("$sky"$'\e[0m')
+                continue
+            fi
+        elif ((y>horizon)); then
+            # Ground intersection, then advance across the row in world space.
+            ((dist=eye*projection/(y-horizon),
+              stepx=-dy*dist*2*PLANE/(1048576*width),
+              stepy=dx*dist*2*PLANE/(1048576*width),
+              fx=px+dx*dist/1024-stepx*(width-1)/2,
+              fy=py+dy*dist/1024-stepy*(width-1)/2))
         fi
         row= last=
         for ((c=0;c<width;c++)); do
             if ((c==width/2 && y==height/2)); then
                 ch=+ tone=97
             elif ((y>=top[c] && y<=bottom[c])); then
-                ch=${glyph[c]} tone=${tint[c]}
-                ((band=(y-top[c])*10/(bottom[c]-top[c]+1)))
-                case ${material[c]}:$band in
-                    B:1|B:5|B:9) ch='=' ;;
-                    M:0|M:8) ch='-' ;;
-                    C:0) ch='_' ;;
-                    D:0) ch='^' ;;
-                    D:5) ch='o' ;;
-                esac
-            elif ((y<=horizon)); then
-                ch=' ' tone=34
-                ((y==horizon)) && ch=.
+                ((band=(y-top[c])*12/(bottom[c]-top[c]+1)))
+                ch=${strip[c]:band:1} tone=${tint[c]}
+            elif ((y<horizon)); then
+                ch=${sky:c:1} tone=90
+            elif ((y==horizon || dist>VIEW_DISTANCE*SCALE)); then
+                ch=. tone=90
             else
-                tone=90 ch=.
-                (( (c*7+y*13+c*y)%11<4 )) && ch=' '
-                ((y-horizon>4 && (c+y)%3==0)) && ch=','
+                ((gx=(fx+c*stepx)&16383, gy=(fy+c*stepy)&16383,
+                  mark=(gx<125 || gx>16259) && (gy&4095)<2100 ||
+                       (gy<125 || gy>16259) && (gx&4095)<2100))
+                if ((mark)); then
+                    ch='=' tone=37
+                elif (((gx+1600&16383)<3200 || (gy+1600&16383)<3200)); then
+                    ch=${asphalt:((gx>>7)^(gy>>6))&15:1} tone=90
+                else
+                    ch=':' tone=90
+                fi
             fi
             if [[ $tone != "$last" && ! $NO_COLOR ]]; then
                 row+=$'\e['$tone'm'
@@ -55,7 +68,6 @@ scene() {
             fi
             row+=$ch
         done
-        ((cacheable)) && floor_cache[y+height*pitch+4*height]=$row$'\e[0m'
         next+=("$row"$'\e[0m')
     done
 }
@@ -82,7 +94,7 @@ compose() {
     if ((width<32 || height<8)); then
         line "Zoom out: need 32x$((8+info))"
     else
-        printf -v s '%s 0.2.0 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
+        printf -v s '%s 0.2.1 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
         [[ $mode == map ]] && s="MAP $cx,$cy SEED $seed  @ YOU"
         ((save_error)) && s="DOOR SAVE FAILED"
         line "$s"

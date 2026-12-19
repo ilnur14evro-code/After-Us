@@ -1,7 +1,8 @@
 # DDA parameter t is perpendicular depth thanks to the camera plane.
 cast() {
-    local c u rx ry x y sx sy ax ay tx ty ix iy t side mat hit shade palette tone
+    local c u rx ry x y sx sy ax ay tx ty ix iy t side mat hit shade tone k tex joint
     local limit=$((VIEW_DISTANCE*SCALE)) focal=$((width*256/717))
+    projection=$focal
     direction
     (( horizon=height/2+pitch, skyline=height, baseline=-1 ))
     for ((c=0;c<width;c++)); do
@@ -21,7 +22,7 @@ cast() {
                 ((y+=sy,t=ty,ty+=iy,side=1))
             fi
             if ((t>limit)); then mat=; break; fi
-            mat=${cells[((y%96+96)%96)*96+(x%96+96)%96]}
+            mat=${cells[k=((y%96+96)%96)*96+(x%96+96)%96]}
             [[ $mat && $mat != o ]] && break
         done
         depth[c]=$t
@@ -32,15 +33,34 @@ cast() {
            bottom[c]=horizon+eye*focal/t,
            skyline=top[c]<skyline?top[c]:skyline,
            baseline=bottom[c]>baseline?bottom[c]:baseline ))
+        # Vertical strips, 12 bands from coping to plinth.
+        # Sample in wall space so joints stay fixed while turning.
+        ((joint=hit&511))
         case $mat in
-            B) palette='#H=:'; tone=31 ;;
-            M) palette='@X+:'; tone=36 ;;
-            C) palette='#%o.'; tone=37 ;;
-            D) palette='||/!'; tone=33 ;;
+            B) tone=31; tex='=#H-##-HH-#%'
+               if ((joint<78)); then tex='=||-##-||-#%'
+               elif ((joint>214 && joint<292)); then tex='=#H-||-HH-|%'; fi ;;
+            M) tone=36; tex='-X++X++X++X='
+               ((hit%256<56)) && tex='-||||||||||=' ;;
+            C) tone=37; tex='_%%%%%%%%%%#'
+               ((hit<55)) && tex='_||||||||||#' ;;
+            D) tone=33; tex='=|+|+|+|+|+_'
+               if ((hit<90 || hit>930)); then tex='=||||||||||_'
+               elif ((hit>700 && hit<900)); then tex='=|+|+|o|+|+_'; fi ;;
         esac
-        ((shade==0)) && ((tone+=60))
-        glyph[c]=${palette:shade:1}
-        ((hit<75)) && glyph[c]='|'
+        case $shade in
+            0) ((tone+=60)) ;;
+            2) tex=${tex//[X#%H]/:} ;;
+            3) tex=${tex//[X#%H+]/.}; tone=90 ;;
+        esac
+        if ((windows[k]==2-side)) && [[ $mat != D ]]; then
+            if ((hit<115 || hit>908 || (hit>450 && hit<574))); then
+                tex="${tex:0:2}+||+||+${tex:9}"
+            else
+                tex="${tex:0:2}-  -  _${tex:9}"
+            fi
+        fi
+        strip[c]=$tex
         tint[c]=$tone
         material[c]=$mat
     done

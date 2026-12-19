@@ -65,3 +65,29 @@ seed=42; street
 key=$'\e'; decode_key <<< '[A'
 [[ $key == w ]] || fail arrow
 echo 'PASS: arrows, seed, streaming, negative coordinates, door reload'
+
+seed=19840614
+px=15872 py=23040 angle=27
+street
+cast
+[[ ${material[24]} == D && ${strip[24]} != *' '* ]] || fail door_texture
+py=$((21*1024+300))
+cast
+[[ ${material[24]} == B && ${strip[24]} == *'  '* ]] || fail pane
+for ((i=0;i<15;i++)); do action w; done
+((px>=13*1024+radius)) || fail glass_collision
+for pitch in -4 0 4; do
+    draw >/dev/null
+    for ((j=1;j<=20;j++)); do
+        row=${next[j]%$'\e[0m'}
+        [[ ${#row} == 49 ]] || fail clipping
+    done
+done
+px=15872 py=26112 pitch=0 angle=0
+draw >/dev/null
+start_view="${next[*]:1:20}"
+action e; draw >/dev/null
+[[ ${next[*]:1:20} != "$start_view" ]] || fail turn
+action q; draw >/dev/null
+[[ ${next[*]:1:20} == "$start_view" ]] || fail alignment
+echo 'PASS: facade, glass collision, clipping, view alignment'
