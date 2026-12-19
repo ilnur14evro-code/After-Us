@@ -17,6 +17,13 @@ building() {
             panes[y*32+l]=2 panes[y*32+r]=2
         fi
     done
+    if ((campaign && gx==0 && gy==0 && t<16 && l<16)); then
+        chapel_x=$((r+1)) chapel_y=$(((t+b)/2))
+        for ((y=t;y<=b;y++)); do
+            if ((chapel>=4)); then tile[y*32+r]=C
+            elif (((y-t)%2)); then tile[y*32+r]=B; fi
+        done
+    fi
     tile[((t+b)/2)*32+door]=D
     # Two rooms off a central corridor
     for ((x=l+1;x<r;x++)); do
@@ -33,10 +40,17 @@ roll() {
 
 generate() {
     local gx=$1 gy=$2 slot=$3 i k ox oy quadrant l r t b door mat state value
+    local storage_x=$gx
+    ((gx-=level*3072))
     rooms[slot]=''
     local -a lots=() tile=() panes=() materials=(B C M)
     ((state=(seed ^ gx*73856093 ^ gy*19349663)&4294967295))
-    if ((gx==0 && gy==0 && seed==19840614)); then
+    forest[slot]=0
+    if ((campaign && (gx!=0 || gy!=0) && !(gx==3 && gy==0) && !(gx==-3 && gy==-2) &&
+         ((gx&7)==1 || ((gx*37+gy*13+seed)&3)==0) )); then
+        forest[slot]=1
+        woodland
+    elif ((gx==0 && gy==0 && seed==19840614)); then
         building 2 3 12 13 C 12
         building 2 16 12 28 B 12
         building 19 2 29 14 B 19
@@ -62,6 +76,26 @@ generate() {
         roll 2
         ((i=10*32+14+value*2))
         tile[i]=L tile[i+1]=L
+    fi
+    gx=$storage_x
+    if ((level)); then
+        for i in "${!tile[@]}"; do
+            if ((level==2)); then
+                tile[i]=L
+            elif [[ ${tile[i]} == D ]]; then
+                tile[i]=C
+            fi
+        done
+        if ((level==-1 || level==2)); then panes=(); fi
+    fi
+    if ((campaign && level==0)); then
+        local change
+        for change in "${!mods[@]}"; do
+            if [[ $change == "$gx,$gy,"* ]]; then
+                i=${change##*,}
+                tile[i]=${mods[$change]}
+            fi
+        done
     fi
     # Each slot owns a disjoint 32x32 patch in a 96x96 ring.
     for i in ${occupied[slot]}; do unset 'cells[i]' 'windows[i]'; done

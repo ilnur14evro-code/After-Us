@@ -40,3 +40,5 @@ brain_file=
 explore_pct=20
 helper_count=0
 shared_steps=0
+campaign=0
+level=0

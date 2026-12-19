@@ -17,9 +17,9 @@ trace_ray() {
         # At a vertex check both faces before entering the diagonal cell.
         if ((cross==0)); then
             ((nx=x+sx,ny=y+sy))
-            if [[ ${cells[((y%96+96)%96)*96+(nx%96+96)%96]} == [BCMDL] ]]; then
+            if [[ ${cells[((y%96+96)%96)*96+(nx%96+96)%96]} == [BCMDLT] ]]; then
                 cross=-1
-            elif [[ ${cells[((ny%96+96)%96)*96+(x%96+96)%96]} == [BCMDL] ]]; then
+            elif [[ ${cells[((ny%96+96)%96)*96+(x%96+96)%96]} == [BCMDLT] ]]; then
                 cross=1
             else
                 ((x=nx,bx+=1024))
@@ -117,12 +117,20 @@ room_at_camera() {
 
 cast() {
     room_at_camera
+    ((level==2)) && inside=0
     local layered=1 offset portal second entry_top
     span_z=() span_glyph=() span_tone=() partial=() nearest=()
     local c u rx ry t side mat hit shade tone tex joint pane probe=0
     local limit=$((VIEW_DISTANCE*SCALE))
+    if ((campaign)); then
+        ((weather==3)) && limit=8192
+        if (((night || level<0) && !(at_home && power))); then
+            ((limit=lamp?12*1024:4*1024))
+        fi
+    fi
     # Vertical focal length in 1/1024 character rows, assuming 1:2 cells.
     ((projection=width*262144/PLANE))
+    scene_limit=$limit
     direction
     ((horizon=height/2+pitch,skyline=height))
     for ((c=0;c<width;c++)); do
@@ -149,6 +157,8 @@ cast() {
         # Sample in wall space so joints stay fixed while turning.
         ((joint=hit&511))
         case $mat in
+            T) tone=32; tex='&%%&&**|/|||'
+               ((hit<300 || hit>720)) && tex='%*&%**:.  ..' ;;
             B) tone=31; tex='=#H-##-HH-#%'
                if ((joint<78)); then tex='=||-##-||-#%'
                elif ((joint>214 && joint<292)); then tex='=#H-||-HH-|%'; fi ;;
@@ -169,31 +179,42 @@ cast() {
             tex="${tex:0:2}+|||||+${tex:9}"
         fi
         strip[c]=$tex
+        if ((campaign && (night || level<0) && !(at_home && power))); then
+            if ((lamp && u>-550 && u<550)); then tone=93; else tone=90; fi
+        fi
         tint[c]=$tone
     done
 }
 
 # Project small item labels using the same camera plane and depth as walls.
 project_items() {
-    local j vx vy forward lateral col row label c
-    item_row=() item_depth=() item_char=()
+    local j
+    item_tone=() item_row=() item_depth=() item_char=()
     for j in "${!loot_x[@]}"; do
-        ((vx=loot_x[j]*1024+512-px,vy=loot_y[j]*1024+512-py,
+        project_label "${item_icon[loot_type[j]]}" "${loot_x[j]}" "${loot_y[j]}" 300 93
+    done
+    if ((campaign)); then actors; fi
+}
+
+project_label() {
+    local vx vy forward lateral col row label c index
+    ((vx=$2*1024+512-px,vy=$3*1024+512-py,
           forward=(vx*dx+vy*dy)/1024))
-        ((forward>0 && forward<=VIEW_DISTANCE*1024)) || continue
-        ((lateral=(vy*dx-vx*dy)/1024,
+    ((forward>0 && forward<=scene_limit)) || return 0
+    ((lateral=(vy*dx-vx*dy)/1024,
           col=(forward*PLANE+lateral*1024)*width/(2*forward*PLANE)))
-        ((lateral*1024>=-forward*PLANE && col>=0 && col<width && forward<back_depth[col])) || continue
-        ((row=horizon+(eye-300)*projection/(1024*forward)))
-        ((row>=0 && row<height)) || continue
-        if ((partial[col] && forward>=${span_z[$((row*width+col))]:-999999})); then continue; fi
-        label="[${item_icon[loot_type[j]]}]"
+    ((lateral*1024>=-forward*PLANE && col>=0 && col<width && forward<back_depth[col])) || return 0
+    ((row=horizon+(eye-$4)*projection/(1024*forward)))
+    ((row>=0 && row<height)) || return 0
+    if ((partial[col] && forward>=${span_z[$((row*width+col))]:-999999})); then return 0; fi
+    label="[$1]"
         for ((c=col-1;c<=col+1;c++)); do
             ((c>=0 && c<width && forward<back_depth[c])) || continue
             if ((partial[c] && forward>=${span_z[$((row*width+c))]:-999999})); then continue; fi
-            ((item_depth[c] && item_depth[c]<=forward)) && continue
-            item_depth[c]=$forward item_row[c]=$((row+1))
-            item_char[c]=${label:c-col+1:1}
+            ((index=row*width+c))
+            ((item_depth[index] && item_depth[index]<=forward)) && continue
+            item_tone[index]=$5 item_depth[index]=$forward item_row[c]=1
+            item_char[index]=${label:c-col+1:1}
         done
-    done
+    return 0
 }

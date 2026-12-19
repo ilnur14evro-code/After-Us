@@ -7,7 +7,8 @@ clear_at() {
     local x y
     for x in $((($1-radius)>>10)) $((($1+radius)>>10)); do
         for y in $((($2-radius)>>10)) $((($2+radius)>>10)); do
-            [[ ${cells[((y%96+96)%96)*96+(x%96+96)%96]} == [BCMDL] ]] && return 1
+            if ((campaign && !boat && !level && month!=12 && month!=1 && month!=2)) && river_at "$x" "$y" && ! river_at "$((px>>10))" "$((py>>10))"; then return 1; fi
+            [[ ${cells[((y%96+96)%96)*96+(x%96+96)%96]} == [BCMDLT] ]] && return 1
         done
     done
     return 0
@@ -178,8 +179,10 @@ vault() {
     if ((eye<1280)); then notice='Stand up first (X)'; return; fi
     if ((dx*dx>dy*dy)); then ((vx=dx>0?1:-1)); else ((vy=dy>0?1:-1)); fi
     ((x+=vx,y+=vy,k=((y%96+96)%96)*96+(x%96+96)%96))
+    if ((campaign)) && river_at "$x" "$y"; then notice="River ahead"; return; fi
     if [[ ${cells[k]} != L ]]; then notice='Face a low barrier'; return; fi
     ((x+=vx,y+=vy,k=((y%96+96)%96)*96+(x%96+96)%96))
+    if ((campaign)) && river_at "$x" "$y"; then notice="River ahead"; return; fi
     if [[ ${cells[k]} ]]; then notice='Landing blocked'; return; fi
     ((px=x*1024+512,py=y*1024+512))
     if ((px>>15!=cx || py>>15!=cy)); then stream; fi

@@ -66,7 +66,7 @@ play() {
     shopt -s checkwinsize
     trap 'resize=2' WINCH
     tty_state=
-    trap 'restore_screen; if ((watching)); then pool_stop; brain_save; fi' EXIT
+    trap 'restore_screen; if ((watching)); then pool_stop; brain_save; elif ((campaign)); then save_world; fi' EXIT
     # Guard against echo between Bash reads when stty is available.
     if command -v stty >/dev/null && tty_state=$(stty -g); then stty -echo || tty_state=; fi
     trap 'exit 130' INT TERM HUP
@@ -76,7 +76,9 @@ play() {
     fi
     rate_head=0 rate_tail=0 timestamps=() live_display=1
     printf '\033[?1049h\033[?25l\033[?1006h\033[?1000h'
+    clock_us; ambient_due=$((now+5000000))
     while ((running)); do
+        if ((campaign)) && [[ $time_mode != turn ]]; then clock_us; ambient_tick "$now"; fi
         if ((resize)); then
             # Bash refreshes checkwinsize after waiting for a child. Only on SIGWINCH.
             if ((resize==2 || !COLUMNS || !LINES)); then ( : ); fi
@@ -101,7 +103,7 @@ play() {
         [[ $tty_state ]] || previous=()
         [[ $key ]] || continue
         clock_us; ((input_us=now-start)); start=$now
-        if ((watching)); then watch_input "$key"; else action "$key"; fi
+        if ((watching)); then watch_input "$key"; elif ((campaign)); then campaign_key "$key"; else action "$key"; fi
         clock_us; ((logic_us=now-start))
     done
     return 0

@@ -11,11 +11,12 @@ if [[ -e $target && ! -L $target ]]; then
 fi
 dir=$(mktemp -d "$HOME/After-Us.build.XXXXXXXX")
 cd "$dir"
-mkdir core world render tests
-for file in game.sh config.sh core/{engine,input}.sh render/{raycast,screen}.sh world/street.sh tests/test.sh README.md update.sh; do
+mkdir core world render tests systems
+for file in systems/{state,time,work,region,interface,frontier}.sh game.sh config.sh core/{engine,input}.sh render/{raycast,screen}.sh world/street.sh tests/test.sh tests/campaign.sh README.md update.sh; do
     curl -fsSL --retry 2 "$base/$file" -o "$file"
 done
 bash tests/test.sh
+bash tests/campaign.sh
 ln -sfn "$dir" "$target"
 echo "Installed in $dir"
 echo 'Run: bash ~/After-Us-current/game.sh'

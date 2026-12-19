@@ -6,6 +6,14 @@ root=${BASH_SOURCE[0]%/*}
 for module in config world/street core/input render/raycast render/screen core/engine; do
     source "$root/$module.sh" || exit 1
 done
+if [[ -f $root/systems/state.sh ]]; then
+    for module in state time work region interface frontier; do
+        source "$root/systems/$module.sh" || exit 1
+    done
+elif [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    echo 'New modules required. Run: bash ~/After-Us-current/update.sh' >&2
+    exit 1
+fi
 if [[ ${BASH_SOURCE[0]} == "$0" && ! $1 ]]; then loot_save="$HOME/.after-us-$seed.loot"; save="$HOME/.after-us-$seed.doors"; fi
 street
 if [[ ${BASH_SOURCE[0]} == "$0" && $1 == --watch ]]; then
@@ -14,8 +22,10 @@ if [[ ${BASH_SOURCE[0]} == "$0" && $1 == --watch ]]; then
     watching=1; brain_file="$HOME/.after-us-$seed.brain"; brain_init; brain_load; fi
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case $1 in
+        --watch) play ;;
         --bench) benchmark ;;
         --help) echo 'bash game.sh [--bench | --watch] | ASH_HELPERS=0..3 | [ ] FOV | Arrows or WASD, tap left or right to turn, QE F I M X R/V P H 0' ;;
-        *) play ;;
+        "") campaign_start && play ;;
+        *) echo "Use --watch, --bench or no arguments" >&2; exit 2 ;;
     esac
 fi
