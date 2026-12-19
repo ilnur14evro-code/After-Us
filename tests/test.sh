@@ -73,7 +73,7 @@ cast
 [[ ${material[24]} == D && ${strip[24]} != *' '* ]] || fail door_texture
 py=$((21*1024+300))
 cast
-[[ ${material[24]} == B && ${strip[24]} == *'  '* ]] || fail pane
+[[ ${material[24]} == B ]] && ((partial[24] && back_depth[24]>depth[24])) || fail pane
 for ((i=0;i<15;i++)); do action w; done
 ((px>=13*1024+radius)) || fail glass_collision
 for pitch in -4 0 4; do
@@ -285,3 +285,47 @@ for pid in "${pids[@]}"; do
     if kill -0 "$pid" 2>/dev/null; then fail helper_exit; fi
 done
 echo 'PASS: three helpers, replay updates, isolated worlds, pause, clean exit'
+
+# An unobstructed horizontal view passes through the middle of glass.
+watching=0 helper_count=0 paused=0 mode=view save= loot_save=
+cols=49 rows=22 angle=27 px=15872 py=$((21*1024+300)) eye=1741
+street
+layout
+cells[21*96+9]=C
+cast
+mid=$((horizon*width+24))
+((depth[24]==2560 && back_depth[24]==5632)) || fail window_depth
+[[ ! ${span_z[$mid]} && ${span_z[$((mid+4*width))]} ]] || fail window_opening
+# A low barrier blocks the crouching sight line and remains solid on foot.
+px=$((17*1024+512)) py=$((19*1024+512)) angle=0
+cast
+[[ ${material[24]} == L && ! ${span_z[$mid]} ]] || fail standing
+action x; cast
+[[ ${span_z[$mid]} ]] || fail crouching
+old=$py
+action j
+((py==old)) || fail crouch_vault
+action x
+cells[17*96+17]=B
+action j
+((py==old)) || fail blocked_vault
+unset 'cells[17*96+17]'
+action w; action w
+((py>>10==19)) || fail barrier_collision
+action j
+((py>>10==17)) || fail vault
+rate_head=0 rate_tail=0 timestamps=()
+frame_rate 1000000 1; frame_rate 1500000 1
+((fps==2)) || fail rate
+frame_rate 2000000 0
+((fps==1)) || fail rolling
+frame_rate 2500000 0
+((fps==0)) || fail idle
+for mode in view map bag; do
+    draw >/dev/null
+    [[ ${next[0]} == 'FPS   0 '* ]] || fail fps_position
+done
+mode=view watching=1
+draw >/dev/null
+[[ ${next[0]} == 'FPS   0 '* ]] || fail watch_fps
+echo 'PASS: transparent windows, cover, crouch, vault, rolling FPS, HUD'

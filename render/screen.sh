@@ -16,13 +16,13 @@ line() {
 
 scene() {
     project_items
-    local y c row ch tone last band dist fx fy stepx stepy gx gy mark sky offset
+    local y c row key ch tone last band dist fx fy stepx stepy gx gy mark sky offset
     local clouds='     ..---.....         .   ...--.            ..    ...          '
     local asphalt=' .  . . ,  .   .'
     for ((y=0;y<height;y++)); do
         if ((y<horizon)); then
             sky=$blank
-            ((inside)) && ((dist=(3072-eye)*projection/(1024*(horizon-y))))
+            ((dist=(3072-eye)*projection/(1024*(horizon-y))))
             if ((y==horizon-8 || y==horizon-9 || y==horizon-5)); then
                 ((offset=(angle*9+y*17)%64))
                 sky=$clouds$clouds$clouds
@@ -47,10 +47,13 @@ scene() {
                 ch=+ tone=97
             elif ((item_row[c]==y+1)); then
                 ch=${item_char[c]} tone=93
+            elif ((partial[c])) && [[ ${span_z[$((y*width+c))]} ]]; then
+                ((key=y*width+c))
+                ch=${span_glyph[$key]} tone=${span_tone[$key]}
             elif ((y>=top[c] && y<=bottom[c])); then
                 ((band=(y-top[c])*12/(bottom[c]-top[c]+1)))
                 ch=${strip[c]:band:1} tone=${tint[c]}
-            elif ((inside && y!=horizon && (!exit_at[c] || dist<exit_at[c]))); then
+            elif ((y!=horizon && (inside != (exit_at[c] && dist>=exit_at[c] && (!return_at[c] || dist<return_at[c]))))); then
                 tone=90
                 if ((y<horizon)); then
                     ch=' '
@@ -101,16 +104,17 @@ map_view() {
 }
 
 compose() {
-    local s i pos state=ASH
+    local s i pos state=ASH meter
+    printf -v meter 'FPS %3d' "$fps"
     next=()
     ((paused)) && state=PAUSE
     if ((width<32 || height<8)); then
         line "Zoom out: need 32x$((8+info))"
     else
-        printf -v s '%s 0.4.1 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
+        printf -v s '%s 0.5.0 %dx%d FOV%d' "$state" "$width" "$height" "$fov"
         [[ $mode == map ]] && s="MAP $cx,$cy SEED $seed  @ YOU"
         ((save_error)) && s="DOOR SAVE FAILED"
-        line "$s"
+        line "$meter  $s"
         case $mode in
             map) map_view ;;
             bag) show_bag ;;
@@ -127,7 +131,7 @@ compose() {
             state=AI
             ((paused)) && state=PAUSE
             printf -v s '%s #%d %s %s speed:%d' "$state" "$learned" "${last_key^^}" "$feedback" "$((speed+1))"
-            printf -v 'next[0]' '%-*.*s' "$width" "$width" "$s"
+            printf -v 'next[0]' '%-*.*s' "$width" "$width" "$meter  $s"
             if ((memory_error)); then line "MEMORY SAVE FAILED"; else line "BG:${#helper_pid[@]} XP:$shared_steps  P:pause 0:exit N:step +/-:speed"; fi
         elif [[ $mode == bag ]]; then
             line "${notice:-Arrows:select R:turn E:belt X:drop I:close}"
@@ -136,7 +140,7 @@ compose() {
         elif [[ $mode == view ]] && (( !paused )) && find_item; then
             line "F:take ${item_name[loot_type[target]]}  I:bag  0:exit"
         else
-            line "F:use I:bag M:map 0:exit Arrows:move Tap:turn H:dbg P:pause"
+            line "F:use I:bag M:map 0:exit J:vault X:crouch H:dbg P:pause"
         fi
     fi
     frame=$wipe

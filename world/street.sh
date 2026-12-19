@@ -42,7 +42,7 @@ generate() {
         building 19 2 29 14 B 19
         building 19 17 29 29 M 19
         for ((i=13;i<=17;i++)); do tile[11*32+i]=M; done
-        tile[18*32+18]=C tile[18*32+17]=C tile[20*32+13]=M
+        tile[18*32+18]=L tile[18*32+17]=L tile[20*32+13]=L
     else
         # Reserve continuous streets at boundaries and between lots.
         for quadrant in 0 1 2 3; do
@@ -56,6 +56,12 @@ generate() {
             ((door=quadrant%2?l:r))
             building "$l" "$t" "$r" "$b" "$mat" "$door"
         done
+    fi
+    # A waist-high barrier along one side of the street, leaving a lane.
+    if ((gx || gy)); then
+        roll 2
+        ((i=10*32+14+value*2))
+        tile[i]=L tile[i+1]=L
     fi
     # Each slot owns a disjoint 32x32 patch in a 96x96 ring.
     for i in ${occupied[slot]}; do unset 'cells[i]' 'windows[i]'; done

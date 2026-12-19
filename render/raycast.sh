@@ -1,11 +1,11 @@
 # Compare exact boundary distances by cross multiplication. Never
 # accumulate rounded reciprocal steps. trace_ray also drives interaction.
 trace_ray() {
-    local x y sx sy ax ay bx by nx ny cross k
+    local x y sx sy ax ay bx by nx ny cross k far_edge
     ((x=px>>10,y=py>>10,sx=rx<0?-1:1,sy=ry<0?-1:1,
       ax=rx*sx,ay=ry*sy,bx=((x+(sx>0))*1024-px)*sx,
       by=((y+(sy>0))*1024-py)*sy))
-    mat= target= door_key= t=0 portal=0
+    mat= target= door_key= t=0 portal=0 second=0
     if ((probe)); then
         target=${loot_at[$x,$y]}
         [[ $target ]] && return
@@ -17,9 +17,9 @@ trace_ray() {
         # At a vertex check both faces before entering the diagonal cell.
         if ((cross==0)); then
             ((nx=x+sx,ny=y+sy))
-            if [[ ${cells[((y%96+96)%96)*96+(nx%96+96)%96]} == [BCMD] ]]; then
+            if [[ ${cells[((y%96+96)%96)*96+(nx%96+96)%96]} == [BCMDL] ]]; then
                 cross=-1
-            elif [[ ${cells[((ny%96+96)%96)*96+(x%96+96)%96]} == [BCMD] ]]; then
+            elif [[ ${cells[((ny%96+96)%96)*96+(x%96+96)%96]} == [BCMDL] ]]; then
                 cross=1
             else
                 ((x=nx,bx+=1024))
@@ -32,7 +32,7 @@ trace_ray() {
         fi
         if ((t>limit)); then mat=; return; fi
         mat=${cells[k=((y%96+96)%96)*96+(x%96+96)%96]}
-        if [[ $mat == o ]] && ((portal==0)); then portal=$t; fi
+        if [[ $mat == o ]]; then note_portal; fi
         if ((probe)); then
             if [[ $mat == D || $mat == o ]]; then
                 door_key=$k door_x=$x door_y=$y
@@ -44,8 +44,63 @@ trace_ray() {
         if [[ $mat && $mat != o ]]; then
             pane=${windows[k]}
             ((t<1)) && t=1
+            if ((!probe && layered)); then
+                if [[ $mat == L ]]; then
+                    # Extend the top surface to the far edge of this cell.
+                    ((far_edge=bx*ay<by*ax ? bx*1024/ax : by*1024/ay))
+                    add_span 0 1280 37
+                    continue
+                elif ((pane==2-side)) && [[ $mat != D ]]; then
+                    # A window is a thin opening in the facade, with solid jambs.
+                    ((offset=(side?px+rx*t/1024:py+ry*t/1024)&1023))
+                    if ((offset>=115 && offset<=908)); then
+                        note_portal
+                        add_span 0 1126 33
+                        add_span 2406 3072 33
+                        continue
+                    fi
+                fi
+            fi
             return 0
         fi
+    done
+}
+
+# A ray can enter a room and leave through the opposite opening.
+note_portal() {
+    if ((!portal)); then portal=$t
+    elif ((!second)); then second=$t
+    fi
+}
+
+# Rasterize only solid bands, front to back. Missing rows remain open
+# to more distant walls, the sky and projected items.
+declare -A span_z span_glyph span_tone
+add_span() {
+    local high low y key ch face
+    ((high=horizon+((eye-$2)*projection+(eye>$2?1024*t-1:0))/(1024*t),
+      low=horizon+((eye-$1)*projection-(eye<$1?1024*t-1:0))/(1024*t)))
+    face=$high
+    if [[ $mat == L ]] && ((eye>$2 && far_edge>t)); then
+        ((high=horizon+((eye-$2)*projection+1024*far_edge-1)/(1024*far_edge)))
+    fi
+    ((high>low || high>=height || low<0)) && return 0
+    ((high<skyline)) && skyline=$high
+    if ((!partial[c])); then
+        partial[c]=$t
+        nearest[c]=$mat
+    fi
+    for ((y=high<0?0:high;y<=low && y<height;y++)); do
+        ((key=y*width+c))
+        [[ ${span_z[$key]} ]] && continue
+        if ((y==high || y==low || y==face)); then ch='='
+        elif ((y<face)); then ch='-'
+        elif [[ $mat == L ]]; then
+            if (((c+y)%7==0)); then ch='|'; else ch='%'; fi
+        else
+            case $mat in B) ch='#' ;; C) ch='%' ;; M) ch='X' ;; esac
+        fi
+        span_z[$key]=$t span_glyph[$key]=$ch span_tone[$key]=$3
     done
 }
 
@@ -62,6 +117,8 @@ room_at_camera() {
 
 cast() {
     room_at_camera
+    local layered=1 offset portal second entry_top
+    span_z=() span_glyph=() span_tone=() partial=() nearest=()
     local c u rx ry t side mat hit shade tone tex joint pane probe=0
     local limit=$((VIEW_DISTANCE*SCALE))
     # Vertical focal length in 1/1024 character rows, assuming 1:2 cells.
@@ -72,10 +129,17 @@ cast() {
         ((u=(2*c+1-width)*PLANE/width,
           rx=dx-dy*u/1024,ry=dy+dx*u/1024))
         trace_ray
-        exit_at[c]=${portal}
-        material[c]=$mat
-        depth[c]=$t
-        if [[ ! $mat ]]; then top[c]=$height; bottom[c]=-1; continue; fi
+        exit_at[c]=$portal return_at[c]=$second
+        # Outside a building the ceiling behind a portal never reaches
+        # higher on screen than the facade at the point of entry.
+        if ((portal>0 && !inside)); then
+            ((entry_top=horizon-(3072-eye)*projection/(1024*portal),
+              skyline=entry_top<skyline?entry_top:skyline))
+        fi
+        material[c]=${nearest[c]:-$mat}
+        depth[c]=${partial[c]:-$t}
+        back_depth[c]=$t
+        if [[ ! $mat ]]; then top[c]=$height; bottom[c]=-1; strip[c]=; continue; fi
         ((hit=(side?px+rx*t/1024:py+ry*t/1024)&1023,
           shade=t/4096+side,shade=shade>3?3:shade,
           top[c]=horizon-(3072-eye)*projection/(1024*t),
@@ -102,11 +166,7 @@ cast() {
             3) tex=${tex//[X#%H+]/.}; tone=90 ;;
         esac
         if ((pane==2-side)) && [[ $mat != D ]]; then
-            if ((hit<115 || hit>908 || (hit>450 && hit<574))); then
-                tex="${tex:0:2}+||+||+${tex:9}"
-            else
-                tex="${tex:0:2}-  -  _${tex:9}"
-            fi
+            tex="${tex:0:2}+|||||+${tex:9}"
         fi
         strip[c]=$tex
         tint[c]=$tone
@@ -123,12 +183,14 @@ project_items() {
         ((forward>0 && forward<=VIEW_DISTANCE*1024)) || continue
         ((lateral=(vy*dx-vx*dy)/1024,
           col=(forward*PLANE+lateral*1024)*width/(2*forward*PLANE)))
-        ((lateral*1024>=-forward*PLANE && col>=0 && col<width && forward<depth[col])) || continue
+        ((lateral*1024>=-forward*PLANE && col>=0 && col<width && forward<back_depth[col])) || continue
         ((row=horizon+(eye-300)*projection/(1024*forward)))
-        ((row<height)) || continue
+        ((row>=0 && row<height)) || continue
+        if ((partial[col] && forward>=${span_z[$((row*width+col))]:-999999})); then continue; fi
         label="[${item_icon[loot_type[j]]}]"
         for ((c=col-1;c<=col+1;c++)); do
-            ((c>=0 && c<width && forward<depth[c])) || continue
+            ((c>=0 && c<width && forward<back_depth[c])) || continue
+            if ((partial[c] && forward>=${span_z[$((row*width+c))]:-999999})); then continue; fi
             ((item_depth[c] && item_depth[c]<=forward)) && continue
             item_depth[c]=$forward item_row[c]=$((row+1))
             item_char[c]=${label:c-col+1:1}

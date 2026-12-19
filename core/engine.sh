@@ -5,18 +5,42 @@ clock_us() {
     now=${stamp/./}
 }
 
+# Count visible draws during the trailing second, including time spent
+# waiting for keys. Counter-only refreshes and helper frames do not count.
+frame_rate() {
+    local stamp=$1
+    while ((rate_head<rate_tail && timestamps[rate_head]<=stamp-1000000)); do
+        unset 'timestamps[rate_head]'
+        ((rate_head++))
+    done
+    if (($2)); then timestamps[rate_tail++]=$stamp; fi
+    ((fps=rate_tail-rate_head))
+    return 0
+}
+
+idle_rate() {
+    local old=$fps
+    ((fps && width>=32 && height>=8 && !resize)) || return 0
+    clock_us
+    frame_rate "$now" 0
+    if ((fps!=old)); then
+        printf '\033[1;1HFPS %3d' "$fps"
+        previous[0]=''
+    fi
+}
+
 draw() {
     local a b c
     clock_us; a=$now
     if [[ $mode == view ]] && ((width>=32 && height>=8)); then cast; fi
     clock_us; b=$now
+    if ((live_display)); then frame_rate "$b" 1; fi
     compose
     clock_us; c=$now
     printf '%s' "$frame"
     clock_us
     ((ray_us=b-a,buffer_us=c-b,output_us=now-c,
-      frame_us=now-a+input_us+logic_us,
-      fps=frame_us>0?10000000/frame_us:0))
+      frame_us=now-a+input_us+logic_us))
     return 0
 }
 
@@ -50,6 +74,7 @@ play() {
         trap '' PIPE
         pool_start
     fi
+    rate_head=0 rate_tail=0 timestamps=() live_display=1
     printf '\033[?1049h\033[?25l\033[?1006h\033[?1000h'
     while ((running)); do
         if ((resize)); then
@@ -68,7 +93,7 @@ play() {
         status=$?
         ((status==1)) && break
         if ((status!=0)); then
-            if ((watching && status>128 && !resize)); then watch_input tick; fi
+            if ((watching && !paused && status>128 && !resize)); then watch_input tick; else idle_rate; fi
             continue
         fi
         clock_us; start=$now

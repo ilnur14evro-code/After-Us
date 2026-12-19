@@ -7,7 +7,7 @@ clear_at() {
     local x y
     for x in $((($1-radius)>>10)) $((($1+radius)>>10)); do
         for y in $((($2-radius)>>10)) $((($2+radius)>>10)); do
-            [[ ${cells[((y%96+96)%96)*96+(x%96+96)%96]} == [BCMD] ]] && return 1
+            [[ ${cells[((y%96+96)%96)*96+(x%96+96)%96]} == [BCMDL] ]] && return 1
         done
     done
     return 0
@@ -57,6 +57,7 @@ action() {
         r) ((pitch<4 && pitch++)) ;;
         v) ((pitch> -4 && pitch--)) ;;
         x) ((eye=eye==1741 ? 1050 : 1741)) ;;
+        j|' ') [[ $mode == view ]] && vault ;;
         f|5) [[ $mode == view ]] && interact ;;
         m|3) if [[ $mode == map ]]; then mode=view; else mode=map; fi ;;
     esac
@@ -168,4 +169,19 @@ bag_input() {
     fi
     [[ $op == DROP ]] && refresh_ground
     return 0
+}
+
+# Vault one adjacent low obstacle along its normal. Never cross a second
+# obstacle or land inside a doorway, even at a chunk boundary.
+vault() {
+    local x=$((px>>10)) y=$((py>>10)) vx=0 vy=0 k
+    if ((eye<1280)); then notice='Stand up first (X)'; return; fi
+    if ((dx*dx>dy*dy)); then ((vx=dx>0?1:-1)); else ((vy=dy>0?1:-1)); fi
+    ((x+=vx,y+=vy,k=((y%96+96)%96)*96+(x%96+96)%96))
+    if [[ ${cells[k]} != L ]]; then notice='Face a low barrier'; return; fi
+    ((x+=vx,y+=vy,k=((y%96+96)%96)*96+(x%96+96)%96))
+    if [[ ${cells[k]} ]]; then notice='Landing blocked'; return; fi
+    ((px=x*1024+512,py=y*1024+512))
+    if ((px>>15!=cx || py>>15!=cy)); then stream; fi
+    notice='Vaulted'
 }
