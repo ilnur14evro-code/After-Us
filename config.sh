@@ -1,0 +1,19 @@
+SCALE=1024
+CHUNK_SIZE=32
+VIEW_DISTANCE=16
+# tan(35 degrees) * SCALE
+PLANE=717
+radius=192
+px=15872
+py=26112
+angle=0
+pitch=0
+eye=1741
+debug=0
+paused=0
+running=1
+resize=1
+dirty=1
+mode=view
+# Clockwise from north, 10 degrees per turn.
+sine=(0 178 350 512 658 784 887 962 1008 1024 1008 962 887 784 658 512 350 178 0 -178 -350 -512 -658 -784 -887 -962 -1008 -1024 -1008 -962 -887 -784 -658 -512 -350 -178)
