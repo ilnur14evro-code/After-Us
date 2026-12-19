@@ -65,3 +65,26 @@ cast() {
         material[c]=$mat
     done
 }
+
+# Project small item labels using the same camera plane and depth as walls.
+project_items() {
+    local j vx vy forward lateral col row label c
+    item_row=() item_depth=() item_char=()
+    for j in "${!loot_x[@]}"; do
+        ((vx=loot_x[j]*1024+512-px,vy=loot_y[j]*1024+512-py,
+          forward=(vx*dx+vy*dy)/1024))
+        ((forward>0 && forward<=VIEW_DISTANCE*1024)) || continue
+        ((lateral=(vy*dx-vx*dy)/1024,
+          col=width/2+lateral*width*512/(forward*PLANE)))
+        ((col>=0 && col<width && forward<depth[col])) || continue
+        ((row=horizon+(eye-300)*projection/forward))
+        ((row<height)) || continue
+        label="[${item_icon[loot_type[j]]}]"
+        for ((c=col-1;c<=col+1;c++)); do
+            ((c>=0 && c<width && forward<depth[c])) || continue
+            ((item_depth[c] && item_depth[c]<=forward)) && continue
+            item_depth[c]=$forward item_row[c]=$((row+1))
+            item_char[c]=${label:c-col+1:1}
+        done
+    done
+}

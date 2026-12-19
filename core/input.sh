@@ -30,12 +30,18 @@ door() {
 action() {
     local key=${1,,} mx=0 my=0
     dirty=1
+    notice=
     case $key in
         0) running=0; return ;;
         p) ((paused=1-paused)); return ;;
         h) ((debug=1-debug)); resize=1; return ;;
     esac
     ((paused)) && return
+    if [[ $key == i || $key == 1 ]]; then
+        if [[ $mode == bag ]]; then mode=view; else mode=bag; fi
+        return 0
+    fi
+    [[ $mode == bag ]] && return 0
     direction
     case $key in
         q|7) ((angle=(angle+35)%36)) ;;
@@ -47,7 +53,7 @@ action() {
         r) ((pitch<4 && pitch++)) ;;
         v) ((pitch> -4 && pitch--)) ;;
         x) ((eye=eye==1741 ? 1050 : 1741)) ;;
-        f|5) door ;;
+        f|5) [[ $mode == view ]] && interact ;;
         m|3) if [[ $mode == map ]]; then mode=view; else mode=map; fi ;;
     esac
     if ((mx || my)); then
@@ -109,4 +115,41 @@ decode_key() {
 restore_screen() {
     if [[ $tty_state ]]; then stty "$tty_state"; fi
     printf '\033[?1000l\033[?1006l\033[0m\033[?25h\033[?1049l'
+}
+
+# The interaction ray stops at a solid tile. Allow picking up at our feet.
+find_item() {
+    local x y k sx sy tx ty ix iy
+    target=
+    ((x=px>>10,y=py>>10,sx=dx<0?-1:1,sy=dy<0?-1:1,
+      ix=dx?1048576*sx/dx:100000000,iy=dy?1048576*sy/dy:100000000,
+      tx=dx?((x+(sx>0))*1024-px)*1024/dx:ix,
+      ty=dy?((y+(sy>0))*1024-py)*1024/dy:iy))
+    while :; do
+        ((k=((y%96+96)%96)*96+(x%96+96)%96))
+        [[ ${cells[k]} == [BCMD] ]] && break
+        target=${loot_at[$x,$y]}
+        [[ $target ]] && return 0
+        ((tx>1536 && ty>1536)) && break
+        if ((tx<ty)); then
+            ((x+=sx,tx+=ix))
+        else
+            ((y+=sy,ty+=iy))
+        fi
+    done
+    return 1
+}
+
+interact() {
+    local id kind
+    if ! find_item; then door; return; fi
+    id=${loot_x[target]},${loot_y[target]}
+    kind=${loot_type[target]}
+    if [[ $loot_save ]] && ! printf '%s %s\n' "$id" "$kind" >> "$loot_save"; then
+        notice='Cannot save. Item left in place'
+        return
+    fi
+    add_to_bag "$id" "$kind"
+    unset 'loot_at[$id]' 'loot_x[target]' 'loot_y[target]' 'loot_type[target]'
+    notice="Taken: ${item_name[kind]}  [I] Bag"
 }

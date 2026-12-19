@@ -121,3 +121,27 @@ paused=0 mode=map
 check_key '[<0;15;15M' ''
 mode=view
 echo 'PASS: four movement arrows, SGR and legacy taps, release, scroll, HUD, pause, map'
+
+# A bottle on the opening street, with a temporary wall in front of it.
+cols=62 rows=40
+layout
+cells[24*96+15]=C
+draw >/dev/null
+[[ ${next[*]} != *'[W]'* ]] || fail occlusion
+unset 'cells[24*96+15]'
+draw >/dev/null
+[[ ${next[*]} == *'[W]'* ]] || fail bottle
+action f
+((bag_count==0)) || fail range
+for ((n=0;n<5;n++)); do action w; done
+draw >/dev/null
+[[ ${next[-1]} == *'take Water'* ]] || fail prompt
+action f; action f
+((bag_count==1 && grams==550)) || fail pickup
+action i; old=$py; action w; draw >/dev/null
+[[ $py == "$old" && ${next[*]} == *'550 g'* ]] || fail bag
+action i
+px=$((96*1024)); stream
+px=15872; stream
+if find_item; then fail respawn; fi
+echo 'PASS: occlusion, pickup range, prompt, weight, inventory, no respawn'

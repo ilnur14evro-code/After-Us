@@ -1,5 +1,6 @@
 # Flat row-major chunk. B brick, C concrete, M metal, D door.
 building() {
+    lots[($2/16)*2+$1/16]=1
     local l=$1 t=$2 r=$3 b=$4 mat=$5 door=$6 x y
     for ((x=l;x<=r;x++)); do
         tile[t*32+x]=$mat
@@ -31,7 +32,7 @@ roll() {
 
 generate() {
     local gx=$1 gy=$2 slot=$3 i k ox oy quadrant l r t b door mat state value
-    local -a tile=() panes=() materials=(B C M)
+    local -a lots=() tile=() panes=() materials=(B C M)
     ((state=(seed ^ gx*73856093 ^ gy*19349663)&4294967295))
     if ((gx==0 && gy==0 && seed==19840614)); then
         building 2 3 12 13 C 12
@@ -66,6 +67,7 @@ generate() {
         windows[k]=${panes[i]:-0}
         occupied[slot]+="$k "
     done
+    stock_chunk "$gx" "$gy" "$slot"
     loaded[slot]=$gx,$gy
 }
 
@@ -83,6 +85,7 @@ stream() {
 declare -A changes
 street() {
     local id state
+    load_bag
     cells=() windows=() loaded=() occupied=() changes=()
     if [[ -f $save ]]; then
         while read -r id state; do
@@ -98,4 +101,53 @@ record_door() {
     if [[ $save ]]; then
         printf '%s %s\n' "$id" "$3" >> "$save" || save_error=1
     fi
+}
+
+# Stable world positions identify finds even after a ring slot is reused.
+declare -A taken loot_at
+item_name=(Water Ration Bandage Battery Hammer)
+item_icon=(W R + B H)
+item_mass=(550 340 60 120 820)
+
+add_to_bag() {
+    local id=$1 kind=$2
+    [[ ${taken[$id]} ]] && return 0
+    taken[$id]=1
+    ((bag[kind]++,bag_count++,grams+=item_mass[kind]))
+    return 0
+}
+
+load_bag() {
+    local id kind
+    taken=() loot_at=() bag=() grams=0 bag_count=0
+    [[ -f $loot_save ]] || return 0
+    while read -r id kind; do
+        if [[ $id =~ ^-?[0-9]+,-?[0-9]+$ && $kind =~ ^[0-4]$ ]]; then
+            add_to_bag "$id" "$kind"
+        fi
+    done < "$loot_save"
+}
+
+stock_chunk() {
+    local gx=$1 gy=$2 slot=$3 n j x y kind old
+    for ((n=0;n<5;n++)); do
+        ((j=slot*5+n))
+        if [[ ${loot_x[j]} ]]; then
+            old=${loot_x[j]},${loot_y[j]}
+            unset 'loot_at[$old]'
+        fi
+        unset 'loot_x[j]'  'loot_y[j]' 'loot_type[j]'
+        if ((n==4)); then
+            ((gx==0 && gy==0)) || continue
+            x=15 y=22 kind=0
+        else
+            # One find in each occupied lot, in the central corridor.
+            [[ ${lots[n]} ]] || continue
+            ((x=gx*32+7+16*(n%2), y=gy*32+7+16*(n/2),
+              kind=((seed+gx*31+gy*17+n*7)%5+5)%5))
+        fi
+        [[ ${taken[$x,$y]} ]] && continue
+        loot_at[$x,$y]=$j
+        loot_x[j]=$x loot_y[j]=$y loot_type[j]=$kind
+    done
 }

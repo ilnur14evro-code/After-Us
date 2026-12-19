@@ -15,6 +15,7 @@ line() {
 }
 
 scene() {
+    project_items
     local y c row ch tone last band dist fx fy stepx stepy gx gy mark sky offset
     local clouds='     ..---.....         .   ...--.            ..    ...          '
     local asphalt=' .  . . ,  .   .'
@@ -43,6 +44,8 @@ scene() {
         for ((c=0;c<width;c++)); do
             if ((c==width/2 && y==height/2)); then
                 ch=+ tone=97
+            elif ((item_row[c]==y+1)); then
+                ch=${item_char[c]} tone=93
             elif ((y>=top[c] && y<=bottom[c])); then
                 ((band=(y-top[c])*12/(bottom[c]-top[c]+1)))
                 ch=${strip[c]:band:1} tone=${tint[c]}
@@ -94,18 +97,30 @@ compose() {
     if ((width<32 || height<8)); then
         line "Zoom out: need 32x$((8+info))"
     else
-        printf -v s '%s 0.2.2 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
+        printf -v s '%s 0.3.0 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
         [[ $mode == map ]] && s="MAP $cx,$cy SEED $seed  @ YOU"
         ((save_error)) && s="DOOR SAVE FAILED"
         line "$s"
-        if [[ $mode == map ]]; then map_view; else scene; fi
+        case $mode in
+            map) map_view ;;
+            bag) show_bag ;;
+            view) scene ;;
+        esac
         if ((debug)); then
             printf -v s 'X%d Y%d Z%d.%02d A%d C%d,%d' "$((px>>10))" "$((py>>10))" "$((eye/1024))" "$((eye%1024*100/1024))" "$((angle*10))" "$cx" "$cy"
             line "$s"
             line "us IN $input_us LOG $logic_us RAY $ray_us"
             line "BUF $buffer_us OUT $output_us ALL $frame_us"
         fi
-        line "Arrows:move Tap:turn F:use 0:exit M:map H:dbg P:pause QE RV X"
+        if [[ $mode == bag ]]; then
+            line "I:close  0:exit"
+        elif [[ $notice ]]; then
+            line "$notice"
+        elif [[ $mode == view ]] && (( !paused )) && find_item; then
+            line "F:take ${item_name[loot_type[target]]}  I:bag  0:exit"
+        else
+            line "F:use I:bag M:map 0:exit Arrows:move Tap:turn H:dbg P:pause"
+        fi
     fi
     frame=$wipe
     wipe=
@@ -115,4 +130,15 @@ compose() {
         frame+=$pos${next[i]}
     done
     previous=("${next[@]}")
+}
+
+show_bag() {
+    local n s
+    line "BAG  $bag_count items  $grams g"
+    line "-------------------------------"
+    for n in "${!item_name[@]}"; do
+        printf -v s '[%s] %-8s x%-4d %5d g' "${item_icon[n]}" "${item_name[n]}" "${bag[n]:-0}" "$((bag[n]*item_mass[n]))"
+        line "$s"
+    done
+    while ((${#next[@]}<=height)); do line ''; done
 }
