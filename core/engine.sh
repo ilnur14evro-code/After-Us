@@ -30,9 +30,15 @@ idle_rate() {
 }
 
 draw() {
-    local a b c
+    local a b c reuse_view=0 view_key
+    # In observer mode only F can edit the scene without moving the camera.
+    if ((watching)) && [[ $mode == view ]]; then
+        view_key="$px,$py,$angle,$pitch,$eye,$width,$height,$fov,$seed,$NO_COLOR"
+        if [[ $cached_view == "$view_key" && $last_key != f ]]; then reuse_view=1; fi
+        cached_view=$view_key
+    else cached_view=; fi
     clock_us; a=$now
-    if [[ $mode == view ]] && ((width>=32 && height>=8)); then cast; fi
+    if [[ $mode == view ]] && ((!reuse_view && width>=32 && height>=8)); then cast; fi
     clock_us; b=$now
     if ((live_display)); then frame_rate "$b" 1; fi
     compose
@@ -76,7 +82,7 @@ play() {
     fi
     rate_head=0 rate_tail=0 timestamps=() live_display=1
     printf '\033[?1049h\033[?25l\033[?1006h\033[?1000h'
-    local watch_due=0 remaining
+    local watch_due=0 remaining just_drawn
     clock_us; ambient_due=$((now+5000000))
     while ((running)); do
         if ((campaign)) && [[ $time_mode != turn ]]; then clock_us; ambient_tick "$now"; fi
@@ -88,7 +94,17 @@ play() {
             if ((watching)); then pending=0; signature=; trace=(); fi
             dirty=1
         fi
-        if ((dirty)); then draw; dirty=0; fi
+        just_drawn=0
+        # Include rendering in the step interval. Always leave a read slot
+        # after a slow frame so controls remain responsive on slower phones.
+        if ((dirty)); then
+            if ((watching && !paused)); then
+                clock_us
+                watch_due=$((now+delays[speed]))
+            fi
+            draw; dirty=0
+            just_drawn=1
+        fi
         # Sleep in read while idle. Exclude waiting for the first key.
         wait_time=0.2
         if ((watching && !paused && width>=32 && height>=8)); then
@@ -96,6 +112,7 @@ play() {
             ((watch_due)) || watch_due=$((now+delays[speed]))
             if ((helper_count)); then pool_tick; fi
             clock_us
+            if ((just_drawn && now>=watch_due)); then watch_due=$((now+1000)); fi
             if ((now>=watch_due)); then
                 watch_input tick
                 watch_due=0
@@ -317,7 +334,7 @@ helper_view() {
 
 helper_loop() {
     trap - EXIT INT TERM HUP WINCH PIPE
-    local index=$1 j round training_worker=1
+    local index=$1 j round training_worker=1 old_pose
     local -a request
     brain_file= save= loot_save= helper_count=0
     history=() trace=() signature= learned=0 steps=0 updates=0 pending=0
@@ -334,8 +351,13 @@ helper_loop() {
         output=("${request[@]:201:63}")
         for ((j=0;j<batch_size;j++)); do
             brain_choose
+            old_pose="$px,$py,$angle"
             action "$last_key"
-            helper_view
+            if [[ $last_key != f && $old_pose == "$px,$py,$angle" ]]; then
+                brain_observe
+            else
+                helper_view
+            fi
         done
         printf '%d %s %s\n' "$round" "${layer[*]}" "${output[*]}" || break
     done

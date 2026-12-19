@@ -351,3 +351,44 @@ mode=view watching=1
 draw >/dev/null
 [[ ${next[0]} == 'FPS   0 '* ]] || fail watch_fps
 echo 'PASS: transparent windows, cover, crouch, vault, rolling FPS, HUD'
+
+# Phone-sized observer, long sessions and a change of orientation.
+brain_init
+helper_pid=(1 2 3)
+learned=208 last_key=a feedback=STILL speed=4 shared_steps=1638 sync_rounds=91
+NO_COLOR= rows=22 cols=33
+layout; draw >/dev/null
+[[ ${next[-1]} == *'BG:3 XP:1638 SYNC:91'*'0:exit'* ]] || fail narrow_controls
+expected_view="${next[*]:1:height}"
+draw >/dev/null
+[[ ${next[*]:1:height} == "$expected_view" && $frame == '' ]] || fail cached_frame
+last_key=e; action e; draw >/dev/null
+[[ ${next[*]:1:height} != "$expected_view" ]] || fail cached_turn
+last_key=f; cached_rows[0]=BAD
+draw >/dev/null
+[[ ${next[1]} != BAD ]] || fail cached_interaction
+learned=12345678 shared_steps=123456789 sync_rounds=1234567
+for cols in 32 33 62 120; do
+    layout; draw >/dev/null
+    [[ ${next[-1]} == *'0:exit'* && ${next[0]} == *STILL* ]] || fail long_session
+    for row in "${next[@]}"; do
+        plain=${row//$'\e['+([0-9])m/}
+        ((${#plain}==cols)) || fail "ANSI width $cols"
+    done
+done
+echo 'PASS: phone HUD, scene cache, camera turn, interaction, ANSI resize'
+
+# At eye height, sampling the same brick wall must select the same
+# course even when the projected height changes by a fractional row.
+watching=0 NO_COLOR=1 cols=33 rows=22 angle=0 pitch=0 eye=1741
+cells=() windows=() loot_x=() rooms=()
+px=$((15*1024+160))
+cells[10*96+15]=B
+layout
+for distance in 1280 1900 2530; do
+    py=$((11*1024+distance))
+    draw >/dev/null
+    row=${next[horizon+1]}
+    [[ ${row:15:1} == '#' ]] || fail brick_course
+done
+echo 'PASS: facade sampling in world space'

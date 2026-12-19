@@ -4,6 +4,7 @@ layout() {
     resize=0
     wipe=$'\e[2J'
     previous=()
+    cached_view=
 
     printf -v blank '%*s' "$width" ""
 }
@@ -17,7 +18,10 @@ line() {
 scene() {
     project_items
     local y c row key ch tone last band dist fx fy stepx stepy gx gy mark sky offset
-    local terrain_x terrain_y terrain_slot
+    local terrain_x terrain_y terrain_slot rain base delta
+    ((rain=campaign && !inside && (weather==2 || weather==4),
+      base=(3072-eye)*4,key=(height/2)*width+width/2))
+    overlay[key]=+ ink[key]=97
     local clouds='     ..---.....         .   ...--.            ..    ...          '
     local asphalt=' .  . . ,  .   .'
     for ((y=0;y<height;y++)); do
@@ -26,14 +30,14 @@ scene() {
             sky=$blank
             ((dist=(3072-eye)*projection/(1024*(horizon-y))))
             if ((y==horizon-8 || y==horizon-9 || y==horizon-5)); then
-                ((offset=(angle*9+y*17)%64))
+                ((offset=(angle*9+(y-pitch)*17+128)%64))
                 sky=$clouds$clouds$clouds
                 sky=${sky:offset:width}
             fi
             if ((campaign && night)); then
                 sky=$blank
-                if (((y+angle)%4==0)); then
-                    ((offset=(y*19+angle*7)%width))
+                if (((y-pitch+angle)%4==0)); then
+                    ((offset=((y-pitch)*19+angle*7+width*4)%width))
                     sky="${blank:0:offset}*${blank:offset+1}"
                 fi
             fi
@@ -51,22 +55,18 @@ scene() {
               fy=py*1024+dy*dist-stepy*(width-1)/2))
         fi
         row= last=
-        for ((c=0;c<width;c++)); do
-            if ((c==width/2 && y==height/2)); then
-                ch=+ tone=97
-            elif ((item_row[c] && item_depth[y*width+c])); then
-                ch=${item_char[y*width+c]} tone=${item_tone[y*width+c]}
-            elif ((partial[c])) && [[ ${span_z[$((y*width+c))]} ]]; then
-                ((key=y*width+c))
-                ch=${span_glyph[$key]} tone=${span_tone[$key]}
+        ((delta=y-horizon))
+        for ((c=0,key=y*width;c<width;c++,key++)); do
+            if [[ ${overlay[key]} ]]; then
+                ch=${overlay[key]} tone=${ink[key]}
             elif ((y>=top[c] && y<=bottom[c])); then
-                ((band=(y-top[c])*12/(bottom[c]-top[c]+1)))
+                ((band=(base+delta*band_step[c])>>10,band=band>11?11:band<0?0:band))
                 ch=${strip[c]:band:1} tone=${tint[c]}
             elif ((y!=horizon && (inside != (exit_at[c] && dist>=exit_at[c] && (!return_at[c] || dist<return_at[c]))))); then
                 tone=90
                 if ((y<horizon)); then
                     ch=' '
-                    (( (y+pitch)%5==0 )) && ch='-'
+                    (( (y-pitch)%5==0 )) && ch='-'
                 else
                     ch='.'
                     (( ((fx+c*stepx)>>10 & 1023)<90 || ((fy+c*stepy)>>10 & 1023)<90 )) && ch=':'
@@ -96,7 +96,7 @@ scene() {
                     ch=':' tone=90
                 fi
             fi
-            if ((campaign && !inside && (weather==2 || weather==4) && (y*31+c*13+minutes)%79==0 && c!=width/2)); then
+            if ((rain && (y*31+c*13+minutes)%79==0 && c!=width/2)); then
                 ch=/ tone=94
                 ((weather==4)) && ch='*'
             fi
@@ -128,6 +128,14 @@ map_view() {
     done
 }
 
+# Choose only complete controls on narrow Termux screens.
+fit_hint() {
+    local suffix=' 0:exit'
+    if ((${#1}+${#3}<=width)); then suffix=$3
+    elif ((${#1}+${#2}<=width)); then suffix=$2; fi
+    line "$1$suffix"
+}
+
 compose() {
     local s i pos state=ASH meter
     printf -v meter 'FPS %3d' "$fps"
@@ -136,13 +144,18 @@ compose() {
     if ((width<32 || height<8)); then
         line "Zoom out: need 32x$((8+info))"
     else
-        printf -v s '%s 0.9.1 %dx%d FOV%d' "$state" "$width" "$height" "$fov"
+        printf -v s '%s 0.9.2 %dx%d FOV%d' "$state" "$width" "$height" "$fov"
         if ((campaign)); then
             s="$clock_text HP$hp W$water F$food E$energy ${sky_names[weather]} ${temp}C"
             ((level)) && s="Z$level $s"
             ((lamp)) && s+=" L$charge"
             ((hazard)) && s="RAD $s"
             ((radio)) && s+=" FM"
+            if ((${#s}+9+6*paused>width)); then
+                s="HP$hp W$water F$food E$energy"
+                ((hazard)) && s="RAD H$hp W$water F$food E$energy"
+                ((paused)) && s="HP$hp $clock_text"
+            fi
             ((paused)) && s="PAUSE $s"
         fi
         [[ $mode == map ]] && s="MAP $((cx-level*3072)),$cy SEED $seed  @ YOU"
@@ -151,7 +164,12 @@ compose() {
         case $mode in
             map) map_view ;;
             bag) show_bag ;;
-            view) scene ;;
+            view)
+                if ((reuse_view)); then next+=("${cached_rows[@]}")
+                else
+                    scene
+                    if ((watching)); then cached_rows=("${next[@]:1}"); fi
+                fi ;;
             *) show_panel ;;
         esac
         if ((debug)); then
@@ -165,21 +183,31 @@ compose() {
             state=AI
             ((paused)) && state=PAUSE
             printf -v s '%s #%d %s %s speed:%d' "$state" "$learned" "${last_key^^}" "$feedback" "$((speed+1))"
+            if ((${#s}+9>width)); then s="$state #$learned ${last_key^^} $feedback x$((speed+1))"; fi
+            if ((${#s}+9>width)); then s="$state #$learned $feedback"; fi
             printf -v 'next[0]' '%-*.*s' "$width" "$width" "$meter  $s"
-            if ((memory_error)); then line "MEMORY SAVE FAILED"; else line "BG:${#helper_pid[@]} XP:$shared_steps SYNC:$sync_rounds P:pause 0:exit N:step +/-:speed"; fi
+            s="BG:${#helper_pid[@]} XP:$shared_steps SYNC:$sync_rounds"
+            if ((${#s}+7>width)); then s="B${#helper_pid[@]} XP$shared_steps S$sync_rounds"; fi
+            if ((${#s}+7>width)); then s="XP$shared_steps S$sync_rounds"; fi
+            if ((${#s}+7>width)); then s="XP$shared_steps"; fi
+            if ((memory_error)); then line "MEMORY SAVE FAILED"
+            else fit_hint "$s" " P:pause 0:exit" " P:pause 0:exit N:step +/-:speed"; fi
         elif ((campaign && disk_error)); then
             line "SAVE FAILED"
         elif ((campaign)) && [[ $mode != view && $mode != map && $mode != bag ]]; then
             if [[ $mode == encounter || $mode == death ]]; then line "${notice:-0:save and exit}"
             else line "${notice:-Space:back 0:save & exit}"; fi
         elif [[ $mode == bag ]]; then
-            line "${notice:-U:use R:turn E:belt X:drop I:close}"
+            if [[ $notice ]]; then line "$notice"
+            elif ((width<34)); then line "U:use R:turn E:belt X:drop I:bag"
+            else line "U:use R:turn E:belt X:drop I:close"; fi
         elif [[ $notice ]]; then
             line "$notice"
         elif [[ $mode == view ]] && (( !paused )) && find_item; then
-            line "F:take ${item_name[loot_type[target]]}  I:bag  0:exit"
+            fit_hint "F:take ${item_name[loot_type[target]]}" " I:bag 0:exit" "  I:bag  0:exit"
         else
-            line "?:help C:body B:camp G:town Y:go L:light I:bag F:use"
+            if ((width>=52)); then line "?:help C:body B:camp G:town Y:go L:light I:bag F:use"
+            else line "?:help I:bag F:use M:map 0:exit"; fi
 
         fi
     fi

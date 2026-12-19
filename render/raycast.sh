@@ -32,6 +32,7 @@ trace_ray() {
         fi
         if ((t>limit)); then mat=; return; fi
         mat=${cells[k=((y%96+96)%96)*96+(x%96+96)%96]}
+        [[ $mat || $probe == 1 ]] || continue
         if [[ $mat == o ]]; then note_portal; fi
         if ((probe)); then
             if [[ $mat == D || $mat == o ]]; then
@@ -75,7 +76,7 @@ note_portal() {
 
 # Rasterize only solid bands, front to back. Missing rows remain open
 # to more distant walls, the sky and projected items.
-declare -A span_z span_glyph span_tone
+declare -a span_z overlay ink
 add_span() {
     local high low y key ch face
     ((high=horizon+((eye-$2)*projection+(eye>$2?1024*t-1:0))/(1024*t),
@@ -93,14 +94,17 @@ add_span() {
     for ((y=high<0?0:high;y<=low && y<height;y++)); do
         ((key=y*width+c))
         [[ ${span_z[$key]} ]] && continue
-        if ((y==high || y==low || y==face)); then ch='='
-        elif ((y<face)); then ch='-'
-        elif [[ $mat == L ]]; then
-            if (((c+y)%7==0)); then ch='|'; else ch='%'; fi
+        if [[ $mat == L ]]; then
+            # A flat cap and vertical seams anchored to the barrier.
+            if ((y<face)); then ch='-'
+            elif ((y==face || y==low)); then ch='='
+            elif ((((side?px+rx*t/1024:py+ry*t/1024)&1023)<55)); then ch='|'
+            else ch='%'; fi
+        elif ((y==high || y==low)); then ch='='
         else
-            case $mat in B) ch='#' ;; C) ch='%' ;; M) ch='X' ;; esac
+            case $mat in B) ch='#' ;; C) ch='%' ;; M) ch='X' ;; *) ch='|' ;; esac
         fi
-        span_z[$key]=$t span_glyph[$key]=$ch span_tone[$key]=$3
+        span_z[key]=$t overlay[key]=$ch ink[key]=$3
     done
 }
 
@@ -119,7 +123,7 @@ cast() {
     room_at_camera
     ((level==2)) && inside=0
     local layered=1 offset portal second entry_top
-    span_z=() span_glyph=() span_tone=() partial=() nearest=()
+    span_z=() overlay=() ink=() partial=() nearest=()
     local c u rx ry t side mat hit shade tone tex joint pane probe=0
     local limit=$((VIEW_DISTANCE*SCALE))
     if ((campaign)); then
@@ -178,6 +182,8 @@ cast() {
         if ((pane==2-side)) && [[ $mat != D ]]; then
             tex="${tex:0:2}+|||||+${tex:9}"
         fi
+        # Sample the original facade, independent of rounded screen edges.
+        ((band_step[c]=t*4096/projection))
         strip[c]=$tex
         if ((campaign && (night || level<0) && !(at_home && power))); then
             if ((lamp && u>-550 && u<550)); then tone=93; else tone=90; fi
@@ -189,7 +195,7 @@ cast() {
 # Project small item labels using the same camera plane and depth as walls.
 project_items() {
     local j
-    item_tone=() item_row=() item_depth=() item_char=()
+    item_depth=()
     for j in "${!loot_x[@]}"; do
         project_label "${item_icon[loot_type[j]]}" "${loot_x[j]}" "${loot_y[j]}" 300 93
     done
@@ -213,8 +219,8 @@ project_label() {
             if ((partial[c] && forward>=${span_z[$((row*width+c))]:-999999})); then continue; fi
             ((index=row*width+c))
             ((item_depth[index] && item_depth[index]<=forward)) && continue
-            item_tone[index]=$5 item_depth[index]=$forward item_row[c]=1
-            item_char[index]=${label:c-col+1:1}
+            ink[index]=$5 item_depth[index]=$forward
+            overlay[index]=${label:c-col+1:1}
         done
     return 0
 }
