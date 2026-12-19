@@ -11,7 +11,7 @@ street
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case $1 in
         --bench) benchmark ;;
-        --help) echo 'bash game.sh [--bench] | WASD QE F M X R/V P H 0' ;;
+        --help) echo 'bash game.sh [--bench] | Arrows or WASD, tap left or right to turn, QE F M X R/V P H 0' ;;
         *) play ;;
     esac
 fi

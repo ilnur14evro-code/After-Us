@@ -94,7 +94,7 @@ compose() {
     if ((width<32 || height<8)); then
         line "Zoom out: need 32x$((8+info))"
     else
-        printf -v s '%s 0.2.1 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
+        printf -v s '%s 0.2.2 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
         [[ $mode == map ]] && s="MAP $cx,$cy SEED $seed  @ YOU"
         ((save_error)) && s="DOOR SAVE FAILED"
         line "$s"
@@ -105,7 +105,7 @@ compose() {
             line "us IN $input_us LOG $logic_us RAY $ray_us"
             line "BUF $buffer_us OUT $output_us ALL $frame_us"
         fi
-        line "WASD QE F:door M:map H:dbg 0:exit P:pause RV X"
+        line "Arrows:move Tap:turn F:use 0:exit M:map H:dbg P:pause QE RV X"
     fi
     frame=$wipe
     wipe=

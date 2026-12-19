@@ -46,7 +46,7 @@ play() {
     # Guard against echo between Bash reads when stty is available.
     if command -v stty >/dev/null && tty_state=$(stty -g); then stty -echo || tty_state=; fi
     trap 'exit 130' INT TERM HUP
-    printf '\033[?1049h\033[?25l'
+    printf '\033[?1049h\033[?25l\033[?1006h\033[?1000h'
     while ((running)); do
         if ((resize)); then
             # Bash refreshes checkwinsize after waiting for a child. Only on SIGWINCH.

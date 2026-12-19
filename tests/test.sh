@@ -91,3 +91,33 @@ action e; draw >/dev/null
 action q; draw >/dev/null
 [[ ${next[*]:1:20} == "$start_view" ]] || fail alignment
 echo 'PASS: facade, glass collision, clipping, view alignment'
+
+cols=62 rows=40
+layout
+check_key() {
+    key=$'\e'
+    decode_key <<< "$1"
+    [[ $key == "$2" ]] || fail "input $1 expected '$2', got '$key'"
+}
+check_key '[A' w
+check_key '[B' s
+check_key '[C' d
+check_key '[D' a
+check_key 'OC' d
+check_key 'OD' a
+check_key '[<0;31;2M' q
+check_key '[<0;32;39M' e
+check_key '[<0;32;39m' ''
+check_key '[<0;1;1M' ''
+check_key '[<0;62;40M' ''
+check_key '[<64;32;20M' ''
+check_key '[M !"' q
+check_key '[M >"' q
+check_key '[M Z"' e
+check_key '[M#Z"' ''
+paused=1
+check_key '[<0;15;15M' ''
+paused=0 mode=map
+check_key '[<0;15;15M' ''
+mode=view
+echo 'PASS: four movement arrows, SGR and legacy taps, release, scroll, HUD, pause, map'

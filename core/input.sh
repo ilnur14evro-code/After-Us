@@ -58,6 +58,35 @@ action() {
     return 0
 }
 
+# Termux reports a tap as a press followed by a release. Turn only once.
+decode_tap() {
+    local col row event= byte i
+    if [[ $1 == '<' ]]; then
+        for ((i=0;i<24;i++)); do
+            IFS= read -rsN1 -t 0.1 byte || return
+            case $byte in
+                M) break ;;
+                m) return ;;
+                *) event+=$byte ;;
+            esac
+        done
+        [[ $byte == M && $event =~ ^0\;([0-9]{1,5})\;([0-9]{1,5})$ ]] || return
+        col=$((10#${BASH_REMATCH[1]}))
+        row=$((10#${BASH_REMATCH[2]}))
+    else
+        # Legacy X10 encoding, byte coordinates offset by 32.
+        IFS= read -rsN3 -t 0.1 event || return
+        [[ ${event:0:1} == ' ' ]] || return
+        printf -v col '%d' "'${event:1:1}"
+        printf -v row '%d' "'${event:2:1}"
+        ((col-=32,row-=32))
+    fi
+    [[ $mode == view ]] || return
+    (( !paused && width>=32 && height>=8 && col>=1 && col<=width &&
+       row>=2 && row<=height+1 )) || return
+    if ((col*2<=width)); then key=q; else key=e; fi
+}
+
 decode_key() {
     local prefix code
     if [[ $key == $'\e' ]]; then
@@ -68,8 +97,9 @@ decode_key() {
         case $code in
             A) key=w ;;
             B) key=s ;;
-            C) key=e ;;
-            D) key=q ;;
+            C) key=d ;;
+            D) key=a ;;
+            '<'|M) [[ $prefix == '[' ]] && decode_tap "$code" ;;
         esac
     else
         key=${key,,}
@@ -78,5 +108,5 @@ decode_key() {
 
 restore_screen() {
     if [[ $tty_state ]]; then stty "$tty_state"; fi
-    printf '\033[0m\033[?25h\033[?1049l'
+    printf '\033[?1000l\033[?1006l\033[0m\033[?25h\033[?1049l'
 }
