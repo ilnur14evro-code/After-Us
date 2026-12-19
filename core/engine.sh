@@ -22,7 +22,7 @@ draw() {
 
 benchmark() {
     local size n start
-    for size in 32x16 48x20 64x24 80x32 120x40; do
+    for size in 32x16 48x20 56x32 64x24 80x32 120x40; do
         cols=${size%x*} rows=$((${size#*x}+2))
         layout
         clock_us; start=$now
@@ -41,7 +41,10 @@ play() {
     local key start status
     shopt -s checkwinsize
     trap 'resize=2' WINCH
-    trap 'printf "\033[0m\033[?25h\033[?1049l"' EXIT
+    tty_state=
+    trap restore_screen EXIT
+    # Guard against echo between Bash reads when stty is available.
+    if command -v stty >/dev/null && tty_state=$(stty -g); then stty -echo || tty_state=; fi
     trap 'exit 130' INT TERM HUP
     printf '\033[?1049h\033[?25l'
     while ((running)); do
@@ -59,7 +62,9 @@ play() {
         ((status==1)) && break
         ((status!=0)) && continue
         clock_us; start=$now
-        key=${key,,}
+        decode_key
+        [[ $tty_state ]] || previous=()
+        [[ $key ]] || continue
         clock_us; ((input_us=now-start)); start=$now
         action "$key"
         clock_us; ((logic_us=now-start))

@@ -5,9 +5,9 @@ direction() {
 
 clear_at() {
     local x y
-    for x in $((($1-radius)/1024)) $((($1+radius)/1024)); do
-        for y in $((($2-radius)/1024)) $((($2+radius)/1024)); do
-            [[ ${cells[y*32+x]} == [BCMD] ]] && return 1
+    for x in $((($1-radius)>>10)) $((($1+radius)>>10)); do
+        for y in $((($2-radius)>>10)) $((($2+radius)>>10)); do
+            [[ ${cells[((y%96+96)%96)*96+(x%96+96)%96]} == [BCMD] ]] && return 1
         done
     done
     return 0
@@ -16,11 +16,11 @@ clear_at() {
 door() {
     local i x y k
     for ((i=1;i<=6;i++)); do
-        (( x=(px+dx*i/4)/1024, y=(py+dy*i/4)/1024, k=y*32+x ))
+        (( x=(px+dx*i/4)>>10, y=(py+dy*i/4)>>10, k=((y%96+96)%96)*96+(x%96+96)%96 ))
         case ${cells[k]} in
-            D) cells[k]=o; return ;;
+            D) cells[k]=o; record_door "$x" "$y" o; return ;;
             o) cells[k]=D
-               clear_at "$px" "$py" || cells[k]=o
+               if clear_at "$px" "$py"; then record_door "$x" "$y" D; else cells[k]=o; fi
                return ;;
             B|C|M) return ;;
         esac
@@ -53,6 +53,30 @@ action() {
     if ((mx || my)); then
         clear_at "$((px+mx))" "$py" && ((px+=mx))
         clear_at "$px" "$((py+my))" && ((py+=my))
+        if ((px>>15!=cx || py>>15!=cy)); then stream; fi
     fi
     return 0
+}
+
+decode_key() {
+    local prefix code
+    if [[ $key == $'\e' ]]; then
+        key=
+        IFS= read -rsn1 -t 0.05 prefix || return
+        [[ $prefix == '[' || $prefix == O ]] || return
+        IFS= read -rsn1 -t 0.05 code || return
+        case $code in
+            A) key=w ;;
+            B) key=s ;;
+            C) key=e ;;
+            D) key=q ;;
+        esac
+    else
+        key=${key,,}
+    fi
+}
+
+restore_screen() {
+    if [[ $tty_state ]]; then stty "$tty_state"; fi
+    printf '\033[0m\033[?25h\033[?1049l'
 }

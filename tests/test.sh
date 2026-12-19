@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 cd -- "${BASH_SOURCE[0]%/*}/.." || exit 1
 PATH=/nonexistent
+WORLD_SEED=19840614
 source ./game.sh || exit 1
 fail() { echo "FAIL $*" >&2; exit 1; }
 
@@ -21,14 +22,14 @@ angle=27 py=$((22*1024+512))
 for ((n=0;n<12;n++)); do action w; done
 ((px>=13*1024+radius)) || fail collision
 action f
-[[ ${cells[22*32+12]} == o ]] || fail open
+[[ ${cells[22*96+12]} == o ]] || fail open
 action 8; action 8; action 5
-[[ ${cells[22*32+12]} == o ]] || fail crush
+[[ ${cells[22*96+12]} == o ]] || fail crush
 for ((n=0;n<5;n++)); do action w; done
 ((px<12*1024)) || fail entry
 angle=9
 action f
-[[ ${cells[22*32+12]} == D ]] || fail close
+[[ ${cells[22*96+12]} == D ]] || fail close
 action p; old=$px; action w
 ((old==px)) || fail pause
 action p; action m; draw >/dev/null
@@ -36,3 +37,31 @@ action p; action m; draw >/dev/null
 action 0
 ((running==0)) || fail exit
 echo 'PASS: DDA, 36 views, ASCII, collisions, doors, pause, map, exit'
+
+# Walk straight down an open cross street past both ring boundaries.
+px=512 py=512 angle=27 mode=view
+stream
+((${#loaded[@]}==9)) || fail cache
+before="${cells[*]}"
+for ((i=0;i<200;i++)); do action w; done
+((cx==-3 && cy==0)) || fail west
+cast
+angle=9
+for ((i=0;i<200;i++)); do action w; done
+[[ ${cells[*]} == "$before" ]] || fail regeneration
+angle=0
+for ((i=0;i<6;i++)); do action w; done
+((cy==-1)) || fail north
+angle=18
+for ((i=0;i<6;i++)); do action w; done
+((cy==0)) || fail south
+px=$((13*1024+512)) py=$((22*1024+512)) angle=27
+action f
+px=$((100*1024)); stream
+px=$((13*1024+512)); stream
+[[ ${cells[22*96+12]} == o ]] || fail persistence
+seed=42; street
+[[ ${cells[*]} != "$before" ]] || fail seed
+key=$'\e'; decode_key <<< '[A'
+[[ $key == w ]] || fail arrow
+echo 'PASS: arrows, seed, streaming, negative coordinates, door reload'

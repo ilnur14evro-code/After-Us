@@ -17,3 +17,7 @@ dirty=1
 mode=view
 # Clockwise from north, 10 degrees per turn.
 sine=(0 178 350 512 658 784 887 962 1008 1024 1008 962 887 784 658 512 350 178 0 -178 -350 -512 -658 -784 -887 -962 -1008 -1024 -1008 -962 -887 -784 -658 -512 -350 -178)
+
+seed=${WORLD_SEED:-19840614}
+[[ $seed =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo 'Invalid WORLD_SEED' >&2; exit 1; }
+save=

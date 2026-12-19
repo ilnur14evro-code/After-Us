@@ -4,6 +4,8 @@ layout() {
     resize=0
     wipe=$'\e[2J'
     previous=()
+    floor_cache=()
+    printf -v blank '%*s' "$width" ""
 }
 
 line() {
@@ -15,6 +17,16 @@ line() {
 scene() {
     local y c row ch tone last band
     for ((y=0;y<height;y++)); do
+        # Skip empty sky and reuse unobstructed ground rows.
+        if ((y<skyline && y<horizon && y!=height/2)); then
+            next+=("$blank"$'\e[0m')
+            continue
+        fi
+        local cacheable=$((y>baseline && y>horizon && y!=height/2))
+        if ((cacheable)) && [[ ${floor_cache[y+height*pitch+4*height]} ]]; then
+            next+=("${floor_cache[y+height*pitch+4*height]}")
+            continue
+        fi
         row= last=
         for ((c=0;c<width;c++)); do
             if ((c==width/2 && y==height/2)); then
@@ -43,21 +55,20 @@ scene() {
             fi
             row+=$ch
         done
+        ((cacheable)) && floor_cache[y+height*pitch+4*height]=$row$'\e[0m'
         next+=("$row"$'\e[0m')
     done
 }
 
 map_view() {
-    local y c x row start=$((py/1024-height/2))
-    ((start+height>32)) && ((start=32-height))
-    ((start<0)) && start=0
-    for ((y=start;y<start+height;y++)); do
+    local y c x row first=$(((py>>10)-height/2)) mid=$((width/2))
+    for ((y=first;y<first+height;y++)); do
         row=
         for ((c=0;c<width;c++)); do
-            ((x=c-(width-32)/2))
-            if ((x<0 || x>=32 || y>=32)); then row+=' '
-            elif ((x==px/1024 && y==py/1024)); then row+='@'
-            else row+=${cells[y*32+x]:-.}
+            ((x=(px>>10)+c-mid))
+            if ((c==mid && y==py>>10)); then row+='@'
+            elif ((c-mid < -31 || c-mid > 31)); then row+=' '
+            else row+=${cells[((y%96+96)%96)*96+(x%96+96)%96]:-.}
             fi
         done
         next+=("$row")
@@ -71,11 +82,13 @@ compose() {
     if ((width<32 || height<8)); then
         line "Zoom out: need 32x$((8+info))"
     else
-        printf -v s '%s 0.1.0 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
+        printf -v s '%s 0.2.0 %dx%d %d.%d FPS' "$state" "$width" "$height" "$((fps/10))" "$((fps%10))"
+        [[ $mode == map ]] && s="MAP $cx,$cy SEED $seed  @ YOU"
+        ((save_error)) && s="DOOR SAVE FAILED"
         line "$s"
         if [[ $mode == map ]]; then map_view; else scene; fi
         if ((debug)); then
-            printf -v s 'X%d.%03d Y%d.%03d Z%d.%02d A%d' "$((px/1024))" "$((px%1024*1000/1024))" "$((py/1024))" "$((py%1024*1000/1024))" "$((eye/1024))" "$((eye%1024*100/1024))" "$((angle*10))"
+            printf -v s 'X%d Y%d Z%d.%02d A%d C%d,%d' "$((px>>10))" "$((py>>10))" "$((eye/1024))" "$((eye%1024*100/1024))" "$((angle*10))" "$cx" "$cy"
             line "$s"
             line "us IN $input_us LOG $logic_us RAY $ray_us"
             line "BUF $buffer_us OUT $output_us ALL $frame_us"

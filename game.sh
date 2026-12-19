@@ -6,6 +6,7 @@ root=${BASH_SOURCE[0]%/*}
 for module in config world/street core/input render/raycast render/screen core/engine; do
     source "$root/$module.sh" || exit 1
 done
+if [[ ${BASH_SOURCE[0]} == "$0" && ! $1 ]]; then save="$HOME/.after-us-$seed.doors"; fi
 street
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case $1 in

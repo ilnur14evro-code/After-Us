@@ -3,11 +3,11 @@ cast() {
     local c u rx ry x y sx sy ax ay tx ty ix iy t side mat hit shade palette tone
     local limit=$((VIEW_DISTANCE*SCALE)) focal=$((width*256/717))
     direction
-    (( horizon=height/2+pitch ))
+    (( horizon=height/2+pitch, skyline=height, baseline=-1 ))
     for ((c=0;c<width;c++)); do
         (( u=(2*c+1-width)*PLANE/width,
            rx=dx-dy*u/1024, ry=dy+dx*u/1024,
-           x=px/1024, y=py/1024,
+           x=px>>10, y=py>>10,
            sx=rx<0?-1:1, sy=ry<0?-1:1,
            ax=rx*sx, ay=ry*sy,
            ix=ax?1048576/ax:100000000,
@@ -21,15 +21,17 @@ cast() {
                 ((y+=sy,t=ty,ty+=iy,side=1))
             fi
             if ((t>limit)); then mat=; break; fi
-            mat=${cells[y*32+x]}
+            mat=${cells[((y%96+96)%96)*96+(x%96+96)%96]}
             [[ $mat && $mat != o ]] && break
         done
         depth[c]=$t
         if [[ ! $mat ]]; then top[c]=$height; bottom[c]=-1; continue; fi
-        (( hit=(side?px+rx*t/1024:py+ry*t/1024)%1024,
+        (( hit=(side?px+rx*t/1024:py+ry*t/1024)&1023,
            shade=t/4096+side, shade=shade>3?3:shade,
            top[c]=horizon-(3072-eye)*focal/t,
-           bottom[c]=horizon+eye*focal/t ))
+           bottom[c]=horizon+eye*focal/t,
+           skyline=top[c]<skyline?top[c]:skyline,
+           baseline=bottom[c]>baseline?bottom[c]:baseline ))
         case $mat in
             B) palette='#H=:'; tone=31 ;;
             M) palette='@X+:'; tone=36 ;;
