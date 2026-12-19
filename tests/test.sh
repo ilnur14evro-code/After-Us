@@ -254,37 +254,59 @@ if [[ $1 && -d $1 && ! -e $1/brain.0 && ! -e $1/brain.1 && ! -e $1/items ]]; the
     echo 'PASS: neural checkpoints, fallback, old inventory, ground persistence'
 fi
 
-# Use real Bash pipes with external utilities disabled. Each worker may
-# contribute at most one experience per credit, regardless of CPU speed.
+# The foreground is stationary for two complete training rounds. With all
+# weights reset to zero, only output biases can change. This proves that
+# helpers actually apply a broadcast, not just their original forked copy.
 brain_file= save= loot_save=
 watching=1 paused=0 running=1 dirty=1
-helper_count=3
+helper_count=3 batch_size=6
 brain_init
 pool_start
 trap pool_stop EXIT
 pids=("${helper_pid[@]}")
 ((${#pids[@]}==3)) || fail helper_count
 base_seed=$seed base_x=$px base_y=$py
+for ((j=0;j<200;j++)); do layer[j]=0; done
+for ((j=0;j<63;j++)); do output[j]=0; done
 pool_tick
-for i in 1 2 3; do
-    read -t 5 -u "${helper_out[i]}" -ra sample || fail worker_timeout
-    ((${#sample[@]}==27)) || fail sample_length
-    before="${output[*]}"
-    learn_sample "${sample[@]}" || fail replay
-    [[ ${output[*]} != "$before" ]] || fail replay_weights
-    busy[i]=0
-done
-((shared_steps==3 && learned==0 && seed==base_seed && px==base_x && py==base_y)) || fail worker_isolation
-pool_tick
+pool_collect 8 || fail worker_timeout
+((contributors==3)) || fail missing_worker
+for ((j=0;j<200;j++)); do ((summed[j]==0)) || fail stale_broadcast; done
+# Force an exact, bounded update independent of random policies.
+summed[0]=8 summed[200]=-8
+layer[0]=9
+pool_merge
+((layer[0]==11 && output[0]==-2)) || fail merge
+pool_send
+pool_collect 8 || fail worker_timeout
+pool_merge
+((shared_steps==36 && sync_rounds==2 && lifetime_xp==36 && learned==0)) || fail parallel_rate
+((seed==base_seed && px==base_x && py==base_y)) || fail worker_isolation
+for i in 1 2 3; do ((received[i]==12)) || fail missed_round; done
 watch_input p
-watch_input tick
-((shared_steps==3 && paused)) || fail worker_pause
+pool_tick
+((dispatched==2 && paused)) || fail worker_pause
 pool_stop
 trap - EXIT
 for pid in "${pids[@]}"; do
     if kill -0 "$pid" 2>/dev/null; then fail helper_exit; fi
 done
-echo 'PASS: three helpers, replay updates, isolated worlds, pause, clean exit'
+if [[ $1 && -d $1 && ! -e $1/batched.0 && ! -e $1/batched.1 && ! -e $1/legacy.0 ]]; then
+    brain_file=$1/batched
+    history[0]=$first
+    brain_save || fail worker_snapshot
+    brain_init; brain_load
+    ((learned==0 && lifetime_xp==36)) || fail background_only_save
+    lifetime_xp=54
+    brain_save || fail next_round_save
+    brain_init; brain_load
+    ((lifetime_xp==54)) || fail newest_round
+    printf 'ASH1 1\n%s\n%s\n%s\n%s\nEND 1\n' "${layer[*]}" "${output[*]}" "$first" "$first" > "$1/legacy.0"
+    brain_file=$1/legacy
+    brain_init; brain_load
+    ((learned==1 && lifetime_xp==0)) || fail legacy_weights
+fi
+echo 'PASS: accelerated workers, two broadcasts, delta merge, pause, clean exit'
 
 # An unobstructed horizontal view passes through the middle of glass.
 watching=0 helper_count=0 paused=0 mode=view save= loot_save=

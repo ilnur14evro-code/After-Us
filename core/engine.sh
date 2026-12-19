@@ -76,6 +76,7 @@ play() {
     fi
     rate_head=0 rate_tail=0 timestamps=() live_display=1
     printf '\033[?1049h\033[?25l\033[?1006h\033[?1000h'
+    local watch_due=0 remaining
     clock_us; ambient_due=$((now+5000000))
     while ((running)); do
         if ((campaign)) && [[ $time_mode != turn ]]; then clock_us; ambient_tick "$now"; fi
@@ -90,12 +91,25 @@ play() {
         if ((dirty)); then draw; dirty=0; fi
         # Sleep in read while idle. Exclude waiting for the first key.
         wait_time=0.2
-        if ((watching && !paused)); then wait_time=${delays[speed]}; fi
+        if ((watching && !paused && width>=32 && height>=8)); then
+            clock_us
+            ((watch_due)) || watch_due=$((now+delays[speed]))
+            if ((helper_count)); then pool_tick; fi
+            clock_us
+            if ((now>=watch_due)); then
+                watch_input tick
+                watch_due=0
+                continue
+            fi
+            ((remaining=watch_due-now))
+            if ((helper_count && remaining>20000)); then remaining=20000; fi
+            printf -v wait_time '0.%06d' "$remaining"
+        fi
         IFS= read -rsn1 -t "$wait_time" key
         status=$?
         ((status==1)) && break
         if ((status!=0)); then
-            if ((watching && !paused && status>128 && !resize)); then watch_input tick; else idle_rate; fi
+            if ((!watching || paused)); then idle_rate; fi
             continue
         fi
         clock_us; start=$now
@@ -103,7 +117,7 @@ play() {
         [[ $tty_state ]] || previous=()
         [[ $key ]] || continue
         clock_us; ((input_us=now-start)); start=$now
-        if ((watching)); then watch_input "$key"; elif ((campaign)); then campaign_key "$key"; else action "$key"; fi
+        if ((watching)); then watch_input "$key"; watch_due=0; elif ((campaign)); then campaign_key "$key"; else action "$key"; fi
         clock_us; ((logic_us=now-start))
     done
     return 0
@@ -115,9 +129,10 @@ brain_init() {
     local i
     shopt -s extglob
     controls=(w s a d q e f)
-    delays=(0.8 0.4 0.2 0.08 0.02)
+    delays=(800000 400000 200000 80000 20000)
     speed=2 steps=0 updates=0 pending=0 signature= last_key=- feedback=INIT
     history=() layer=() output=() trace=()
+    lifetime_xp=0 saved_xp=0 sync_rounds=0
     learned=0 saved_at=0 memory_slot=1 memory_error=0
     for ((i=0;i<200;i++)); do layer[i]=$((RANDOM%17-8)); done
     for ((i=0;i<63;i++)); do output[i]=$((RANDOM%11-5)); done
@@ -236,7 +251,6 @@ watch_input() {
         *) return ;;
     esac
     ((width>=32 && height>=8 && !resize)) || return
-    if (( !paused && helper_count )); then pool_tick; fi
     brain_choose
     action "$last_key"
 }
@@ -244,14 +258,14 @@ watch_input() {
 # Alternating snapshots: a truncated write leaves the other generation intact.
 # Store data only, never source a save as Bash code.
 brain_save() {
-    [[ $brain_file && $learned != "$saved_at" ]] || return 0
+    [[ $brain_file && ( $learned != "$saved_at" || $lifetime_xp != "$saved_xp" ) ]] || return 0
     local slot=$((1-memory_slot)) i
     if {
-        printf 'ASH1 %s\n%s\n%s\n' "$learned" "${layer[*]}" "${output[*]}" &&
+        printf 'ASH2 %s %s\n%s\n%s\n' "$learned" "$lifetime_xp" "${layer[*]}" "${output[*]}" &&
         printf '%s\n' "${history[@]}" &&
         printf 'END %s\n' "$learned"
     } > "$brain_file.$slot"; then
-        saved_at=$learned memory_slot=$slot memory_error=0
+        saved_at=$learned saved_xp=$lifetime_xp memory_slot=$slot memory_error=0
     else
         memory_error=1
         return 1
@@ -263,9 +277,13 @@ brain_read_slot() {
     local -a lines a b
     [[ -f $brain_file.$slot ]] || return 1
     mapfile -t lines < "$brain_file.$slot" || return 1
-    [[ ${lines[0]} =~ ^ASH1\ ([1-9][0-9]{0,11})$ ]] || return 1
-    total=${BASH_REMATCH[1]}
-    ((total>learned)) || return 1
+    local xp=0
+    if [[ ${lines[0]} =~ ^ASH2\ (0|[1-9][0-9]{0,11})\ (0|[1-9][0-9]{0,14})$ ]]; then
+        total=${BASH_REMATCH[1]} xp=${BASH_REMATCH[2]}
+    elif [[ ${lines[0]} =~ ^ASH1\ ([1-9][0-9]{0,11})$ ]]; then
+        total=${BASH_REMATCH[1]}
+    else return 1; fi
+    ((total+xp>learned+lifetime_xp)) || return 1
     ((n=total<128?total+1:128))
     ((${#lines[@]}==n+4)) && [[ ${lines[n+3]} == "END $total" ]] || return 1
     read -ra a <<< "${lines[1]}"
@@ -277,6 +295,7 @@ brain_read_slot() {
         [[ ${lines[i+3]} =~ ^[[:print:]]{128,480}$ ]] || return 1
     done
     layer=("${a[@]}") output=("${b[@]}")
+    lifetime_xp=$xp saved_xp=$xp
     learned=$total saved_at=$total memory_slot=$slot feedback=LOAD
     history=("${lines[@]:3:n}")
     return 0
@@ -287,12 +306,19 @@ brain_load() {
     brain_read_slot 1 || :
 }
 
-# One long-lived Bash coprocess per helper. Only the observer reads the
-# keyboard, owns the checkpoint, or draws to the terminal. One credit buys
-# one step; a slow helper cannot build up a queue of unprocessed frames.
+# The learner samples four rows, so headless agents need no other rows,
+# ANSI output, frame differencing, HUD, terminal reads or display delays.
+helper_view() {
+    cast
+    next=('')
+    scene
+    brain_observe
+}
+
 helper_loop() {
     trap - EXIT INT TERM HUP WINCH PIPE
-    local index=$1 token
+    local index=$1 j round training_worker=1
+    local -a request
     brain_file= save= loot_save= helper_count=0
     history=() trace=() signature= learned=0 steps=0 updates=0 pending=0
     cols=32 rows=18 debug=0 NO_COLOR=1 mode=view paused=0
@@ -300,20 +326,25 @@ helper_loop() {
       explore_pct=index*20-5))
     street
     layout
-    draw >/dev/null
-    while IFS= read -r token; do
-        [[ $token == step ]] || break
-        brain_choose
-        action "$last_key"
-        draw >/dev/null
-        printf '%d %d %s\n' "$choice" "$result_reward" "${inputs[*]}" || break
+    helper_view
+    while read -ra request; do
+        ((${#request[@]}==264)) || break
+        round=${request[0]}
+        layer=("${request[@]:1:200}")
+        output=("${request[@]:201:63}")
+        for ((j=0;j<batch_size;j++)); do
+            brain_choose
+            action "$last_key"
+            helper_view
+        done
+        printf '%d %s %s\n' "$round" "${layer[*]}" "${output[*]}" || break
     done
 }
 
 pool_start() {
     local i
     helper_pid=() helper_in=() helper_out=() busy=() received=()
-    shared_steps=0
+    shared_steps=0 sync_rounds=0 dispatched=0
     for ((i=1;i<=helper_count;i++)); do
         # Bash warns for concurrent named coprocs. Keep separate handles.
         case $i in
@@ -328,40 +359,73 @@ pool_start() {
     done
 }
 
-# Replay a peer's state/action/reward through our own current network.
-# A smaller update keeps the live agent's own experience influential.
-learn_sample() {
-    local choice=$1 reward=$2
-    shift 2
-    local -a inputs=("$@") hidden=() values=()
-    ((${#inputs[@]}==25)) || return 1
-    brain_forward
-    train_action "$reward" 2
-    ((++shared_steps))
-}
-
-pool_tick() {
-    local i fd
-    local -a sample
+# One bounded request and one reply per pipe. All workers see exactly
+# the same checkpoint for a round. Worlds and sensory traces stay local.
+pool_send() {
+    local i packet
+    baseline_weights=("${layer[@]}" "${output[@]}")
+    summed=() contributors=0
+    ((++dispatched))
+    printf -v packet '%d %s' "$dispatched" "${baseline_weights[*]}"
     for i in "${!helper_pid[@]}"; do
-        fd=${helper_out[i]}
-        if ((busy[i])); then
-            if ! read -r -t 0 -u "$fd" 2>/dev/null; then
-                kill -0 "${helper_pid[i]}" 2>/dev/null || pool_close "$i"
-                continue
-            fi
-            if ! read -r -u "$fd" -t 0.1 -a sample 2>/dev/null; then
-                pool_close "$i"
-                continue
-            fi
-            learn_sample "${sample[@]}" && ((++received[i]))
-        fi
-        if printf 'step\n' 2>/dev/null >&"${helper_in[i]}"; then
+        if printf '%s\n' "$packet" 2>/dev/null >&"${helper_in[i]}"; then
             busy[i]=1
         else
             pool_close "$i"
         fi
     done
+}
+
+pool_collect() {
+    local i fd j waiting=0 timeout=${1:-0} read_limit=${1:-0.3}
+    local -a reply
+    for i in "${!helper_pid[@]}"; do
+        ((busy[i])) || continue
+        fd=${helper_out[i]}
+        if [[ $timeout == 0 ]] && ! read -r -t 0 -u "$fd" 2>/dev/null; then
+            if kill -0 "${helper_pid[i]}" 2>/dev/null; then waiting=1; else pool_close "$i"; fi
+            continue
+        fi
+        if ! read -r -u "$fd" -t "$read_limit" -a reply 2>/dev/null ||
+           ((${#reply[@]}!=264 || reply[0]!=dispatched)); then
+            pool_close "$i"
+            continue
+        fi
+        for ((j=0;j<263;j++)); do
+            ((summed[j]+=reply[j+1]-baseline_weights[j]))
+        done
+        busy[i]=0
+        ((++contributors,received[i]+=batch_size))
+    done
+    ((waiting==0))
+}
+
+# Apply a damped mean delta to the CURRENT main weights so that visible
+# steps taken during a round are preserved. Round symmetrically at zero.
+pool_merge() {
+    local j d v bound denom=$((contributors+1))
+    ((contributors)) || return 0
+    local -a weights=("${layer[@]}" "${output[@]}")
+    for ((j=0;j<263;j++)); do
+        ((d=summed[j],bound=j<200?32:64,
+          v=weights[j]+(d+(d<0?-1:1)*(denom/2))/denom,
+          weights[j]=v< -bound?-bound:v>bound?bound:v))
+    done
+    layer=("${weights[@]:0:200}")
+    output=("${weights[@]:200:63}")
+    ((shared_steps+=contributors*batch_size,lifetime_xp+=contributors*batch_size,++sync_rounds))
+    contributors=0
+    if ((lifetime_xp-saved_xp>=300)); then brain_save; fi
+    return 0
+}
+
+pool_tick() {
+    ((paused || pending || !${#helper_pid[@]})) && return 0
+    if ((dispatched)); then
+        pool_collect || return 0
+        pool_merge
+    fi
+    pool_send
 }
 
 pool_close() {
@@ -377,5 +441,8 @@ pool_close() {
 
 pool_stop() {
     local i
+    if ((dispatched && !paused && !pending)); then
+        pool_collect 2 && pool_merge
+    fi
     for i in "${!helper_pid[@]}"; do pool_close "$i"; done
 }

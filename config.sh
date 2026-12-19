@@ -42,3 +42,4 @@ helper_count=0
 shared_steps=0
 campaign=0
 level=0
+batch_size=6

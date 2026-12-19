@@ -21,6 +21,7 @@ scene() {
     local clouds='     ..---.....         .   ...--.            ..    ...          '
     local asphalt=' .  . . ,  .   .'
     for ((y=0;y<height;y++)); do
+        if ((training_worker && (y<6 || y>12 || y%2))); then next+=(""); continue; fi
         if ((y<horizon)); then
             sky=$blank
             ((dist=(3072-eye)*projection/(1024*(horizon-y))))
@@ -135,7 +136,7 @@ compose() {
     if ((width<32 || height<8)); then
         line "Zoom out: need 32x$((8+info))"
     else
-        printf -v s '%s 0.9.0 %dx%d FOV%d' "$state" "$width" "$height" "$fov"
+        printf -v s '%s 0.9.1 %dx%d FOV%d' "$state" "$width" "$height" "$fov"
         if ((campaign)); then
             s="$clock_text HP$hp W$water F$food E$energy ${sky_names[weather]} ${temp}C"
             ((level)) && s="Z$level $s"
@@ -165,7 +166,7 @@ compose() {
             ((paused)) && state=PAUSE
             printf -v s '%s #%d %s %s speed:%d' "$state" "$learned" "${last_key^^}" "$feedback" "$((speed+1))"
             printf -v 'next[0]' '%-*.*s' "$width" "$width" "$meter  $s"
-            if ((memory_error)); then line "MEMORY SAVE FAILED"; else line "BG:${#helper_pid[@]} XP:$shared_steps  P:pause 0:exit N:step +/-:speed"; fi
+            if ((memory_error)); then line "MEMORY SAVE FAILED"; else line "BG:${#helper_pid[@]} XP:$shared_steps SYNC:$sync_rounds P:pause 0:exit N:step +/-:speed"; fi
         elif ((campaign && disk_error)); then
             line "SAVE FAILED"
         elif ((campaign)) && [[ $mode != view && $mode != map && $mode != bag ]]; then
