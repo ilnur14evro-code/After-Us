@@ -2,6 +2,7 @@
 building() {
     lots[($2/16)*2+$1/16]=1
     local l=$1 t=$2 r=$3 b=$4 mat=$5 door=$6 x y
+    rooms[slot]+=" $l $t $r $b"
     for ((x=l;x<=r;x++)); do
         tile[t*32+x]=$mat
         tile[b*32+x]=$mat
@@ -32,6 +33,7 @@ roll() {
 
 generate() {
     local gx=$1 gy=$2 slot=$3 i k ox oy quadrant l r t b door mat state value
+    rooms[slot]=''
     local -a lots=() tile=() panes=() materials=(B C M)
     ((state=(seed ^ gx*73856093 ^ gy*19349663)&4294967295))
     if ((gx==0 && gy==0 && seed==19840614)); then
@@ -80,12 +82,14 @@ stream() {
             [[ ${loaded[slot]} == "$gx,$gy" ]] || generate "$gx" "$gy" "$slot"
         done
     done
+    refresh_ground
 }
 
 declare -A changes
 street() {
     local id state
     load_bag
+    loot_x=() loot_y=() loot_type=()
     cells=() windows=() loaded=() occupied=() changes=()
     if [[ -f $save ]]; then
         while read -r id state; do
@@ -109,23 +113,128 @@ item_name=(Water Ration Bandage Battery Hammer)
 item_icon=(W R + B H)
 item_mass=(550 340 60 120 820)
 
+# The pickup log doubles as an event log. Old "x,y kind" records remain valid.
+declare -A ground
+item_w=(1 2 1 1 1)
+item_h=(2 2 1 1 3)
+
+# First fit on a 6x5 grid, with an optional quarter turn.
+find_space() {
+    local kind=$1 turn=$2 ignore=$3 p x y w h occupied_by
+    w=${item_w[kind]} h=${item_h[kind]}
+    ((turn)) && { w=${item_h[kind]}; h=${item_w[kind]}; }
+    for ((p=0;p<30;p++)); do
+        ((p%6+w<=6 && p/6+h<=5)) || continue
+        placement=()
+        for ((y=0;y<h;y++)); do
+            for ((x=0;x<w;x++)); do
+                occupied_by=${grid[p+y*6+x]}
+                [[ ! $occupied_by || $occupied_by == "$ignore" ]] || continue 3
+                placement+=("$((p+y*6+x))")
+            done
+        done
+        return 0
+    done
+    return 1
+}
+
+clear_slot() {
+    local i
+    for i in "${!grid[@]}"; do
+        [[ ${grid[i]} == "$1" ]] && unset 'grid[i]'
+    done
+    return 0
+}
+
+place_slot() {
+    local i
+    clear_slot "$1"
+    for i in "${placement[@]}"; do grid[i]=$1; done
+    rotated[$1]=$2
+}
+
 add_to_bag() {
-    local id=$1 kind=$2
-    [[ ${taken[$id]} ]] && return 0
-    taken[$id]=1
-    ((bag[kind]++,bag_count++,grams+=item_mass[kind]))
+    local id=$1 kind=$2 turn=0
+    if [[ ${ground[$id]} ]]; then
+        unset 'ground[$id]'
+    elif [[ ${taken[$id]} ]]; then
+        return 0
+    else
+        taken[$id]=1
+    fi
+    ((bag[kind]++,bag_count++,grams+=item_mass[kind],++serial))
+    carried[serial]=$kind
+    selected=$serial
+    if ! find_space "$kind" 0; then
+        turn=1
+        find_space "$kind" 1 || return 0  # legacy overflow remains selectable
+    fi
+    place_slot "$serial" "$turn"
+}
+
+bag_event() {
+    local op=$1 n=$2 id=$3 kind i turn
+    [[ $n =~ ^[1-9][0-9]{0,8}$ && ${carried[n]} ]] || return 1
+    kind=${carried[n]}
+    case $op in
+        ROT)
+            ((n!=belt)) || return 1
+            turn=$((1-rotated[n]))
+            find_space "$kind" "$turn" "$n" || return 1
+            place_slot "$n" "$turn" ;;
+        BELT)
+            if ((belt==n)); then
+                find_space "$kind" 0 || return 1
+                place_slot "$n" 0
+                belt=0
+            elif ((belt==0)); then
+                clear_slot "$n"
+                belt=$n
+            else return 1; fi ;;
+        DROP)
+            [[ $id =~ ^-?[0-9]+,-?[0-9]+$ && ! ${ground[$id]} ]] || return 1
+            ground[$id]=$kind
+            clear_slot "$n"
+            unset 'carried[n]' 'rotated[n]'
+            ((n==belt)) && belt=0
+            ((bag[kind]--,bag_count--,grams-=item_mass[kind]))
+            selected=0
+            for i in "${!carried[@]}"; do selected=$i; break; done ;;
+        *) return 1 ;;
+    esac
     return 0
 }
 
 load_bag() {
-    local id kind
+    local id kind pos
     taken=() loot_at=() bag=() grams=0 bag_count=0
+    grid=() rotated=() carried=() serial=0 selected=0 belt=0 ground=()
     [[ -f $loot_save ]] || return 0
-    while read -r id kind; do
+    while read -r id kind pos; do
         if [[ $id =~ ^-?[0-9]+,-?[0-9]+$ && $kind =~ ^[0-4]$ ]]; then
             add_to_bag "$id" "$kind"
+        elif [[ $id == ROT || $id == BELT || $id == DROP ]]; then
+            bag_event "$id" "$kind" "$pos"
         fi
     done < "$loot_save"
+}
+
+# Dropped finds occupy indices above the 45 generated slots.
+refresh_ground() {
+    local j id x y
+    for j in "${!loot_x[@]}"; do
+        ((j>=45)) || continue
+        id=${loot_x[j]},${loot_y[j]}
+        unset 'loot_at[$id]' 'loot_x[j]' 'loot_y[j]' 'loot_type[j]'
+    done
+    j=45
+    for id in "${!ground[@]}"; do
+        x=${id%,*} y=${id#*,}
+        [[ $x =~ ^-?(0|[1-9][0-9]{0,11})$ && $y =~ ^-?(0|[1-9][0-9]{0,11})$ ]] || continue
+        ((x>>5>=cx-1 && x>>5<=cx+1 && y>>5>=cy-1 && y>>5<=cy+1)) || continue
+        loot_x[j]=$x loot_y[j]=$y loot_type[j]=${ground[$id]} loot_at[$id]=$j
+        ((++j))
+    done
 }
 
 stock_chunk() {

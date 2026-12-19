@@ -1,8 +1,6 @@
 SCALE=1024
 CHUNK_SIZE=32
 VIEW_DISTANCE=16
-# tan(35 degrees) * SCALE
-PLANE=717
 radius=192
 px=15872
 py=26112
@@ -23,3 +21,18 @@ seed=${WORLD_SEED:-19840614}
 save=
 loot_save=
 watching=0
+
+# Horizontal camera plane = 1024 * tan(FOV/2).
+fov=${ASH_FOV:-90}
+set_fov() {
+    case $1 in
+        70) PLANE=717 ;;
+        80) PLANE=859 ;;
+        90) PLANE=1024 ;;
+        100) PLANE=1220 ;;
+        *) echo "ASH_FOV: 70, 80, 90 or 100" >&2; return 1 ;;
+    esac
+    fov=$1
+}
+set_fov "$fov" || exit 1
+brain_file=

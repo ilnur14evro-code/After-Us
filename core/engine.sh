@@ -42,7 +42,7 @@ play() {
     shopt -s checkwinsize
     trap 'resize=2' WINCH
     tty_state=
-    trap restore_screen EXIT
+    trap 'restore_screen; if ((watching)); then brain_save; fi' EXIT
     # Guard against echo between Bash reads when stty is available.
     if command -v stty >/dev/null && tty_state=$(stty -g); then stty -echo || tty_state=; fi
     trap 'exit 130' INT TERM HUP
@@ -53,7 +53,7 @@ play() {
             if ((resize==2 || !COLUMNS || !LINES)); then ( : ); fi
             cols=${COLUMNS:-48} rows=${LINES:-22}
             layout
-            if ((watching)); then pending=0; recent=(); history=(); signature=; fi
+            if ((watching)); then pending=0; signature=; trace=(); fi
             dirty=1
         fi
         if ((dirty)); then draw; dirty=0; fi
@@ -86,7 +86,8 @@ brain_init() {
     controls=(w s a d q e f)
     delays=(0.8 0.4 0.2 0.08 0.02)
     speed=2 steps=0 updates=0 pending=0 signature= last_key=- feedback=INIT
-    history=() recent=() layer=() output=()
+    history=() layer=() output=() trace=()
+    learned=0 saved_at=0 memory_slot=1 memory_error=0
     for ((i=0;i<200;i++)); do layer[i]=$((RANDOM%17-8)); done
     for ((i=0;i<63;i++)); do output[i]=$((RANDOM%11-5)); done
 }
@@ -110,7 +111,11 @@ observe_scene() {
 
 brain_choose() {
     local h i a z best=-100000 score
-    inputs=("${pixels[@]}")
+    # A decaying trace makes the same view depend on recent motion.
+    for ((i=0;i<24;i++)); do
+        ((inputs[i]=(3*pixels[i]+trace[i])/4,trace[i]=(trace[i]+pixels[i])/2))
+    done
+    inputs[24]=32
     for ((h=0;h<8;h++)); do
         z=0
         for ((i=0;i<25;i++)); do
@@ -141,7 +146,7 @@ brain_learn() {
     local h i j k w delta err reward
     if [[ $signature == "$prior" ]]; then
         reward=-32 feedback=STILL
-    elif [[ ${recent[$signature]} ]]; then
+    elif seen_before; then
         reward=-12 feedback=SEEN
     else
         reward=24 feedback=NEW
@@ -158,18 +163,22 @@ brain_learn() {
         ((w+=err*hidden[h]/256,output[j]=w< -64?-64:w>64?64:w))
     done
     pending=0
-    ((++updates))
+    ((++updates,++learned))
 }
 
-declare -A recent
+seen_before() {
+    local frame_id
+    for frame_id in "${history[@]}"; do
+        [[ $frame_id == "$signature" ]] && return 0
+    done
+    return 1
+}
+
 brain_observe() {
-    local old
     observe_scene
-    if ((pending)); then brain_learn; fi
-    old=${history[steps%128]}
-    if [[ $old && ${recent[$old]} == "$((steps-128))" ]]; then unset 'recent[$old]'; fi
-    history[steps%128]=$signature
-    recent[$signature]=$steps
+    if ((pending)); then brain_learn; elif ((learned)); then return 0; fi
+    history[learned%128]=$signature
+    if ((learned-saved_at>=100)); then brain_save; fi
 }
 
 watch_input() {
@@ -185,4 +194,50 @@ watch_input() {
     ((width>=32 && height>=8 && !resize)) || return
     brain_choose
     action "$last_key"
+}
+
+# Alternating snapshots: a truncated write leaves the other generation intact.
+# Store data only, never source a save as Bash code.
+brain_save() {
+    [[ $brain_file && $learned != "$saved_at" ]] || return 0
+    local slot=$((1-memory_slot)) i
+    if {
+        printf 'ASH1 %s\n%s\n%s\n' "$learned" "${layer[*]}" "${output[*]}" &&
+        printf '%s\n' "${history[@]}" &&
+        printf 'END %s\n' "$learned"
+    } > "$brain_file.$slot"; then
+        saved_at=$learned memory_slot=$slot memory_error=0
+    else
+        memory_error=1
+        return 1
+    fi
+}
+
+brain_read_slot() {
+    local slot=$1 total i w n start
+    local -a lines a b
+    [[ -f $brain_file.$slot ]] || return 1
+    mapfile -t lines < "$brain_file.$slot" || return 1
+    [[ ${lines[0]} =~ ^ASH1\ ([1-9][0-9]{0,11})$ ]] || return 1
+    total=${BASH_REMATCH[1]}
+    ((total>learned)) || return 1
+    ((n=total<128?total+1:128))
+    ((${#lines[@]}==n+4)) && [[ ${lines[n+3]} == "END $total" ]] || return 1
+    read -ra a <<< "${lines[1]}"
+    read -ra b <<< "${lines[2]}"
+    ((${#a[@]}==200 && ${#b[@]}==63)) || return 1
+    for w in "${a[@]}"; do [[ $w =~ ^-?(0|[1-9][0-9]?)$ ]] && ((w>=-32 && w<=32)) || return 1; done
+    for w in "${b[@]}"; do [[ $w =~ ^-?(0|[1-9][0-9]?)$ ]] && ((w>=-64 && w<=64)) || return 1; done
+    for ((i=0;i<n;i++)); do
+        [[ ${lines[i+3]} =~ ^[[:print:]]{128,480}$ ]] || return 1
+    done
+    layer=("${a[@]}") output=("${b[@]}")
+    learned=$total saved_at=$total memory_slot=$slot feedback=LOAD
+    history=("${lines[@]:3:n}")
+    return 0
+}
+
+brain_load() {
+    brain_read_slot 0 || :
+    brain_read_slot 1 || :
 }

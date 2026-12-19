@@ -184,3 +184,72 @@ done
 watch_input 0
 ((running==0)) || fail observer_exit
 echo 'PASS: screen inputs, pause, step, speed, neural weight updates, observer exit'
+
+watching=0 running=1
+# Exact hits at a shared corner must not leak light through either face.
+cells=() windows=() px=512 py=512
+rx=1024 ry=1024 limit=16384 probe=0
+cells[1]=C
+trace_ray
+[[ $mat == C && $t == 512 ]] || fail corner_x
+unset 'cells[1]'
+cells[96]=B
+trace_ray
+[[ $mat == B && $t == 512 ]] || fail corner_y
+cells=()
+for ((i=0;i<32;i++)); do cells[8*96+i]=M; done
+px=15872 py=512 angle=18
+cols=63 rows=40
+layout
+for lens in 70 80 90 100; do
+    set_fov "$lens"
+    cast
+    for ((i=0;i<width;i++)); do
+        ((depth[i]==7680 && top[i]==top[31] && bottom[i]==bottom[31])) || fail flat_wall
+    done
+    ((projection*PLANE<=width*262144 && projection*PLANE>width*262144-PLANE)) || fail focal
+done
+set_fov 90
+action '['; ((fov==80)) || fail zoom
+action ']'; ((fov==90)) || fail widen
+px=15872 py=24000 angle=0
+street
+action f; action i; action r
+[[ ${grid[0]} == 1 && ${grid[1]} == 1 ]] || fail rotate
+action e
+((belt==1 && ${#grid[@]}==0)) || fail belt
+action x
+((bag_count==0 && grams==0)) || fail drop
+action i; action f
+((bag_count==1 && grams==550)) || fail recover
+for ((i=0;i<28;i++)); do add_to_bag "$i,0" 2; done
+if find_space 2 0; then fail capacity; fi
+echo 'PASS: DDA corners, flat walls, FOV, rotate, belt, drop, re-pick, capacity'
+
+# Optional disk tests in a caller-supplied empty scratch directory.
+if [[ $1 && -d $1 && ! -e $1/brain.0 && ! -e $1/brain.1 && ! -e $1/items ]]; then
+    brain_file=$1/brain
+    brain_init
+    history=()
+    for ((i=0;i<128;i++)); do history[i]=$first; done
+    learned=200
+    brain_save || fail snapshot
+    initial="${layer[*]} ${output[*]}"
+    learned=205
+    brain_save || fail snapshot2
+    brain_init; brain_load
+    [[ $learned == 205 && ${#history[@]} == 128 && "${layer[*]} ${output[*]}" == "$initial" ]] || fail restore
+    printf 'partial\n' > "$brain_file.$memory_slot"
+    brain_init; brain_load
+    ((learned==200)) || fail fallback
+    loot_save=$1/items
+    printf '15,22 0\n' > "$loot_save"
+    street
+    action i; action r; action e; street
+    ((belt==1 && grams==550)) || fail old_save
+    action x; street
+    ((bag_count==0)) || fail drop_reload
+    action i; action f; street
+    ((bag_count==1 && grams==550)) || fail pickup_reload
+    echo 'PASS: neural checkpoints, fallback, old inventory, ground persistence'
+fi

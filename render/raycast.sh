@@ -1,38 +1,86 @@
-# DDA parameter t is perpendicular depth thanks to the camera plane.
-cast() {
-    local c u rx ry x y sx sy ax ay tx ty ix iy t side mat hit shade tone k tex joint
-    local limit=$((VIEW_DISTANCE*SCALE)) focal=$((width*256/717))
-    projection=$focal
-    direction
-    (( horizon=height/2+pitch, skyline=height, baseline=-1 ))
-    for ((c=0;c<width;c++)); do
-        (( u=(2*c+1-width)*PLANE/width,
-           rx=dx-dy*u/1024, ry=dy+dx*u/1024,
-           x=px>>10, y=py>>10,
-           sx=rx<0?-1:1, sy=ry<0?-1:1,
-           ax=rx*sx, ay=ry*sy,
-           ix=ax?1048576/ax:100000000,
-           iy=ay?1048576/ay:100000000,
-           tx=ax?((x+(sx>0))*1024-px)*sx*1024/ax:ix,
-           ty=ay?((y+(sy>0))*1024-py)*sy*1024/ay:iy ))
-        while :; do
-            if ((tx<ty)); then
-                ((x+=sx,t=tx,tx+=ix,side=0))
+# Compare exact boundary distances by cross multiplication. Never
+# accumulate rounded reciprocal steps. trace_ray also drives interaction.
+trace_ray() {
+    local x y sx sy ax ay bx by nx ny cross k
+    ((x=px>>10,y=py>>10,sx=rx<0?-1:1,sy=ry<0?-1:1,
+      ax=rx*sx,ay=ry*sy,bx=((x+(sx>0))*1024-px)*sx,
+      by=((y+(sy>0))*1024-py)*sy))
+    mat= target= door_key= t=0 portal=0
+    if ((probe)); then
+        target=${loot_at[$x,$y]}
+        [[ $target ]] && return
+        k=$((((y%96+96)%96)*96+(x%96+96)%96))
+        if [[ ${cells[k]} == o ]]; then return; fi
+    fi
+    while :; do
+        ((cross=bx*ay-by*ax))
+        # At a vertex check both faces before entering the diagonal cell.
+        if ((cross==0)); then
+            ((nx=x+sx,ny=y+sy))
+            if [[ ${cells[((y%96+96)%96)*96+(nx%96+96)%96]} == [BCMD] ]]; then
+                cross=-1
+            elif [[ ${cells[((ny%96+96)%96)*96+(x%96+96)%96]} == [BCMD] ]]; then
+                cross=1
             else
-                ((y+=sy,t=ty,ty+=iy,side=1))
+                ((x=nx,bx+=1024))
             fi
-            if ((t>limit)); then mat=; break; fi
-            mat=${cells[k=((y%96+96)%96)*96+(x%96+96)%96]}
-            [[ $mat && $mat != o ]] && break
-        done
+        fi
+        if ((cross<0)); then
+            ((x+=sx,t=bx*1024/ax,bx+=1024,side=0))
+        else
+            ((y+=sy,t=by*1024/ay,by+=1024,side=1))
+        fi
+        if ((t>limit)); then mat=; return; fi
+        mat=${cells[k=((y%96+96)%96)*96+(x%96+96)%96]}
+        if [[ $mat == o ]] && ((portal==0)); then portal=$t; fi
+        if ((probe)); then
+            if [[ $mat == D || $mat == o ]]; then
+                door_key=$k door_x=$x door_y=$y
+                return
+            fi
+            target=${loot_at[$x,$y]}
+            [[ $target ]] && return
+        fi
+        if [[ $mat && $mat != o ]]; then
+            pane=${windows[k]}
+            ((t<1)) && t=1
+            return 0
+        fi
+    done
+}
+
+# Rooms have solid ceilings. Clip the interior planes at the open doorway.
+room_at_camera() {
+    local slot=$((((cy%3+3)%3)*3+(cx%3+3)%3)) x=$(((px>>10)&31)) y=$(((py>>10)&31))
+    set -- ${rooms[slot]}
+    inside=0
+    while (($#>=4)); do
+        if ((x>$1 && x<$3 && y>$2 && y<$4)); then inside=1; break; fi
+        shift 4
+    done
+}
+
+cast() {
+    room_at_camera
+    local c u rx ry t side mat hit shade tone tex joint pane probe=0
+    local limit=$((VIEW_DISTANCE*SCALE))
+    # Vertical focal length in 1/1024 character rows, assuming 1:2 cells.
+    ((projection=width*262144/PLANE))
+    direction
+    ((horizon=height/2+pitch,skyline=height))
+    for ((c=0;c<width;c++)); do
+        ((u=(2*c+1-width)*PLANE/width,
+          rx=dx-dy*u/1024,ry=dy+dx*u/1024))
+        trace_ray
+        exit_at[c]=${portal}
+        material[c]=$mat
         depth[c]=$t
         if [[ ! $mat ]]; then top[c]=$height; bottom[c]=-1; continue; fi
-        (( hit=(side?px+rx*t/1024:py+ry*t/1024)&1023,
-           shade=t/4096+side, shade=shade>3?3:shade,
-           top[c]=horizon-(3072-eye)*focal/t,
-           bottom[c]=horizon+eye*focal/t,
-           skyline=top[c]<skyline?top[c]:skyline,
-           baseline=bottom[c]>baseline?bottom[c]:baseline ))
+        ((hit=(side?px+rx*t/1024:py+ry*t/1024)&1023,
+          shade=t/4096+side,shade=shade>3?3:shade,
+          top[c]=horizon-(3072-eye)*projection/(1024*t),
+          bottom[c]=horizon+eye*projection/(1024*t),
+          skyline=top[c]<skyline?top[c]:skyline))
         # Vertical strips, 12 bands from coping to plinth.
         # Sample in wall space so joints stay fixed while turning.
         ((joint=hit&511))
@@ -53,7 +101,7 @@ cast() {
             2) tex=${tex//[X#%H]/:} ;;
             3) tex=${tex//[X#%H+]/.}; tone=90 ;;
         esac
-        if ((windows[k]==2-side)) && [[ $mat != D ]]; then
+        if ((pane==2-side)) && [[ $mat != D ]]; then
             if ((hit<115 || hit>908 || (hit>450 && hit<574))); then
                 tex="${tex:0:2}+||+||+${tex:9}"
             else
@@ -62,7 +110,6 @@ cast() {
         fi
         strip[c]=$tex
         tint[c]=$tone
-        material[c]=$mat
     done
 }
 
@@ -75,9 +122,9 @@ project_items() {
           forward=(vx*dx+vy*dy)/1024))
         ((forward>0 && forward<=VIEW_DISTANCE*1024)) || continue
         ((lateral=(vy*dx-vx*dy)/1024,
-          col=width/2+lateral*width*512/(forward*PLANE)))
-        ((col>=0 && col<width && forward<depth[col])) || continue
-        ((row=horizon+(eye-300)*projection/forward))
+          col=(forward*PLANE+lateral*1024)*width/(2*forward*PLANE)))
+        ((lateral*1024>=-forward*PLANE && col>=0 && col<width && forward<depth[col])) || continue
+        ((row=horizon+(eye-300)*projection/(1024*forward)))
         ((row<height)) || continue
         label="[${item_icon[loot_type[j]]}]"
         for ((c=col-1;c<=col+1;c++)); do

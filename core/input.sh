@@ -14,17 +14,15 @@ clear_at() {
 }
 
 door() {
-    local i x y k
-    for ((i=1;i<=6;i++)); do
-        (( x=(px+dx*i/4)>>10, y=(py+dy*i/4)>>10, k=((y%96+96)%96)*96+(x%96+96)%96 ))
-        case ${cells[k]} in
-            D) cells[k]=o; record_door "$x" "$y" o; return ;;
-            o) cells[k]=D
-               if clear_at "$px" "$py"; then record_door "$x" "$y" D; else cells[k]=o; fi
-               return ;;
-            B|C|M) return ;;
-        esac
-    done
+    [[ $door_key ]] || return 0
+    local k=$door_key
+    if [[ ${cells[k]} == D ]]; then
+        cells[k]=o
+    else
+        cells[k]=D
+        if ! clear_at "$px" "$py"; then cells[k]=o; return; fi
+    fi
+    record_door "$door_x" "$door_y" "${cells[k]}"
 }
 
 action() {
@@ -41,9 +39,15 @@ action() {
         if [[ $mode == bag ]]; then mode=view; else mode=bag; fi
         return 0
     fi
-    [[ $mode == bag ]] && return 0
+    if [[ $mode == bag ]]; then bag_input "$key"; return; fi
     direction
     case $key in
+        '['|']')
+            local value=$((fov+10))
+            [[ $key == '[' ]] && value=$((fov-10))
+            ((value>=70 && value<=100)) && set_fov "$value"
+            notice="FOV $fov"
+            ;;
         q|7) ((angle=(angle+35)%36)) ;;
         e|9) ((angle=(angle+1)%36)) ;;
         w|8) ((mx=dx/3,my=dy/3)) ;;
@@ -119,25 +123,9 @@ restore_screen() {
 
 # The interaction ray stops at a solid tile. Allow picking up at our feet.
 find_item() {
-    local x y k sx sy tx ty ix iy
-    target=
-    ((x=px>>10,y=py>>10,sx=dx<0?-1:1,sy=dy<0?-1:1,
-      ix=dx?1048576*sx/dx:100000000,iy=dy?1048576*sy/dy:100000000,
-      tx=dx?((x+(sx>0))*1024-px)*1024/dx:ix,
-      ty=dy?((y+(sy>0))*1024-py)*1024/dy:iy))
-    while :; do
-        ((k=((y%96+96)%96)*96+(x%96+96)%96))
-        [[ ${cells[k]} == [BCMD] ]] && break
-        target=${loot_at[$x,$y]}
-        [[ $target ]] && return 0
-        ((tx>1536 && ty>1536)) && break
-        if ((tx<ty)); then
-            ((x+=sx,tx+=ix))
-        else
-            ((y+=sy,ty+=iy))
-        fi
-    done
-    return 1
+    local rx=$dx ry=$dy limit=1536 probe=1 mat t side pane
+    trace_ray
+    [[ $target ]]
 }
 
 interact() {
@@ -145,6 +133,7 @@ interact() {
     if ! find_item; then door; return; fi
     id=${loot_x[target]},${loot_y[target]}
     kind=${loot_type[target]}
+    if ! find_space "$kind" 0 && ! find_space "$kind" 1; then notice="Bag full"; return; fi
     if [[ $loot_save ]] && ! printf '%s %s\n' "$id" "$kind" >> "$loot_save"; then
         notice='Cannot save. Item left in place'
         return
@@ -152,4 +141,31 @@ interact() {
     add_to_bag "$id" "$kind"
     unset 'loot_at[$id]' 'loot_x[target]' 'loot_y[target]' 'loot_type[target]'
     notice="Taken: ${item_name[kind]}  [I] Bag"
+}
+
+bag_input() {
+    local key=$1 n=$selected op id i pos=0
+    local -a ids=("${!carried[@]}")
+    ((bag_count)) || return 0
+    case $key in
+        a|w|s|d)
+            for i in "${!ids[@]}"; do [[ ${ids[i]} == "$n" ]] && pos=$i; done
+            if [[ $key == a || $key == w ]]; then ((pos+=bag_count-1)); else ((pos++)); fi
+            selected=${ids[pos%bag_count]}
+            return ;;
+        r) op=ROT ;;
+        e) op=BELT ;;
+        x)
+            op=DROP id="$((px>>10)),$((py>>10))"
+            if [[ ${loot_at[$id]} ]]; then notice='Floor occupied'; return; fi ;;
+        *) return ;;
+    esac
+    if ! bag_event "$op" "$n" "$id"; then notice='No space / belt busy'; return; fi
+    if [[ $loot_save ]] && ! printf '%s %s %s\n' "$op" "$n" "$id" >> "$loot_save"; then
+        street
+        notice='Cannot save'
+        return
+    fi
+    [[ $op == DROP ]] && refresh_ground
+    return 0
 }

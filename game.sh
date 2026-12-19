@@ -8,11 +8,11 @@ for module in config world/street core/input render/raycast render/screen core/e
 done
 if [[ ${BASH_SOURCE[0]} == "$0" && ! $1 ]]; then loot_save="$HOME/.after-us-$seed.loot"; save="$HOME/.after-us-$seed.doors"; fi
 street
-if [[ ${BASH_SOURCE[0]} == "$0" && $1 == --watch ]]; then watching=1; brain_init; fi
+if [[ ${BASH_SOURCE[0]} == "$0" && $1 == --watch ]]; then watching=1; brain_file="$HOME/.after-us-$seed.brain"; brain_init; brain_load; fi
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case $1 in
         --bench) benchmark ;;
-        --help) echo 'bash game.sh [--bench | --watch] | Arrows or WASD, tap left or right to turn, QE F I M X R/V P H 0' ;;
+        --help) echo 'bash game.sh [--bench | --watch] | [ ] FOV | Arrows or WASD, tap left or right to turn, QE F I M X R/V P H 0' ;;
         *) play ;;
     esac
 fi
